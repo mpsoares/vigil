@@ -39,12 +39,17 @@ Filtering Options (Report Triage):
   --min-epss <0.0-1.0>                   Minimum FIRST EPSS score to display (auto-enables --enrich epss)
   --prod-only, --exclude-dev             Exclude dev-only dependencies from reported findings
   --exclude-optional                     Exclude optional-only dependencies from reported findings
+  --exclude-test-projects                Exclude findings that only occur in test projects (*.Tests, *TestClient)
+  --quick-wins-only                      Include only Patch/Minor fixable upgrades (low breaking risk)
   --direct-only                          Include only direct dependencies
 
 Output & Presentation Options:
-  --format <table|json|markdown|sarif|csv>
+  --format <table|json|markdown|action-md|html|sarif|csv>
                                          Output format written to stdout or --output (default: table)
+                                         Use 'action-md' (ADO/GitHub checklist) or 'html' (email/ADO) for developer handoff
   --output <path>                        Write formatted output atomically to <path>
+  --split-by <service|package>           Generate one work-item report per service or per package (requires --output-dir)
+  --output-dir <dir>                     Directory for --split-by work-item reports + index digest
   --group-by <finding|package|project>   Group table/markdown rows by finding, package, or project (default: finding)
   --view <summary|compact|detailed>      Table detail density (default: compact)
   --sort <cvss|severity|package|count|epss>

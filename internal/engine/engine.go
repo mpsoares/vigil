@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"path"
 	"sort"
 	"strings"
 
 	"github.com/mpsoares/vigil/internal/advisory"
 	"github.com/mpsoares/vigil/internal/glob"
 	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/semver"
 )
 
 // PackageExclusionRule defines an --exclude-package matcher.
@@ -24,9 +26,44 @@ type FilterOptions struct {
 	UnfixableOnly   bool
 	KEVOnly         bool
 	MinEPSS         float64
-	ProdOnly        bool
-	ExcludeOptional bool
-	DirectOnly      bool
+	ProdOnly            bool
+	ExcludeOptional     bool
+	ExcludeTestProjects bool
+	QuickWinsOnly       bool
+	DirectOnly          bool
+}
+
+// IsTestProject detects common .NET and npm test project/harness paths so developer reports
+// can distinguish production services from test projects.
+func IsTestProject(projectPath string) bool {
+	norm := strings.ToLower(strings.ReplaceAll(projectPath, "\\", "/"))
+	segs := strings.Split(norm, "/")
+	for i, seg := range segs {
+		if seg == "" {
+			continue
+		}
+		if i < len(segs)-1 {
+			switch seg {
+			case "test", "tests", "__tests__", "spec", "specs", "unittests", "integrationtests", "testcontext":
+				return true
+			}
+			if strings.HasSuffix(seg, ".test") || strings.HasSuffix(seg, ".tests") ||
+				strings.HasSuffix(seg, ".unittests") || strings.HasSuffix(seg, ".integrationtests") ||
+				strings.Contains(seg, "testclient") || strings.Contains(seg, "testservice") ||
+				strings.Contains(seg, "testdbcontext") {
+				return true
+			}
+		} else {
+			base := strings.TrimSuffix(seg, path.Ext(seg))
+			if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".tests") ||
+				strings.HasSuffix(base, "tests") || strings.HasSuffix(base, "test") ||
+				strings.Contains(base, "testclient") || strings.Contains(base, "testservice") ||
+				strings.Contains(base, "testdbcontext") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // FilterExcludedPackages separates occurrences matching --exclude-package rules so they are
@@ -164,6 +201,12 @@ func FilterFindings(findings []model.Finding, opts FilterOptions) []model.Findin
 			continue
 		}
 		if opts.ExcludeOptional && f.DependencyContext.IsOptional != nil && *f.DependencyContext.IsOptional {
+			continue
+		}
+		if opts.ExcludeTestProjects && f.TestOnly {
+			continue
+		}
+		if opts.QuickWinsOnly && (!f.IsFixable || (f.UpgradeType != "patch" && f.UpgradeType != "minor")) {
 			continue
 		}
 		if opts.DirectOnly && f.DependencyContext.Relationship != model.DepDirect {
@@ -317,8 +360,17 @@ func ComputeMetrics(findings []model.Finding, totalBeforeFilter int) model.Metri
 
 		if f.IsFixable {
 			m.FixableFindings++
+			switch f.UpgradeType {
+			case "patch", "minor":
+				m.QuickWinFindings++
+			case "major":
+				m.MajorUpgradeFindings++
+			}
 		} else {
 			m.UnfixableFindings++
+		}
+		if f.TestOnly {
+			m.TestOnlyFindings++
 		}
 		if f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
 			m.KnownExploitedFindings++
@@ -384,6 +436,14 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 		occs := occsByCoord[fk.coord]
 		locations, pkgAlias, depCtx := buildLocationsAndContext(occs)
 		remediation, recommendedFix, isFixable := extractRemediationCandidates(cl.Records, fk.coord.Ecosystem, fk.coord.Name, fk.coord.ResolvedVersion)
+		upgradeType := semver.ClassifyUpgrade(fk.coord.ResolvedVersion, recommendedFix)
+		testOnly := len(locations) > 0
+		for _, l := range locations {
+			if !l.IsTestProject {
+				testOnly = false
+				break
+			}
+		}
 		limitations := buildLimitations(cl, isFixable)
 
 		findings = append(findings, model.Finding{
@@ -399,7 +459,9 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 			Severity:          cl.Severity,
 			Remediation:       remediation,
 			RecommendedFix:    recommendedFix,
+			UpgradeType:       upgradeType,
 			IsFixable:         isFixable,
+			TestOnly:          testOnly,
 			Limitations:       limitations,
 		})
 	}
@@ -592,6 +654,7 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 				DependencyContext: o.DependencyContext,
 				IsDev:             o.IsDev,
 				IsOptional:        o.IsOptional,
+				IsTestProject:     IsTestProject(o.ProjectPath),
 			}
 			continue
 		}

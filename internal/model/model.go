@@ -186,6 +186,8 @@ type EffectiveOptions struct {
 	Enrichments         []string `json:"enrichments,omitempty"`
 	Format              string   `json:"format"`
 	Output              string   `json:"output,omitempty"`
+	OutputDir           string   `json:"outputDir,omitempty"`
+	SplitBy             string   `json:"splitBy,omitempty"`
 	FailOn              string   `json:"failOn"`
 	FailOnUnknown       bool     `json:"failOnUnknown"`
 	FailOnFixableOnly   bool     `json:"failOnFixableOnly,omitempty"`
@@ -203,6 +205,8 @@ type EffectiveOptions struct {
 	MinEPSS             float64  `json:"minEpss,omitempty"`
 	ProdOnly            bool     `json:"prodOnly,omitempty"`
 	ExcludeOptional     bool     `json:"excludeOptional,omitempty"`
+	ExcludeTestProjects bool     `json:"excludeTestProjects,omitempty"`
+	QuickWinsOnly       bool     `json:"quickWinsOnly,omitempty"`
 	DirectOnly          bool     `json:"directOnly,omitempty"`
 	GroupBy             string   `json:"groupBy,omitempty"`
 	View                string   `json:"view,omitempty"`
@@ -259,6 +263,9 @@ type Metrics struct {
 	OptionalFindings        int            `json:"optionalFindings"`
 	FixableFindings         int            `json:"fixableFindings"`
 	UnfixableFindings       int            `json:"unfixableFindings"`
+	QuickWinFindings        int            `json:"quickWinFindings"`
+	MajorUpgradeFindings    int            `json:"majorUpgradeFindings"`
+	TestOnlyFindings        int            `json:"testOnlyFindings"`
 	KnownExploitedFindings  int            `json:"knownExploitedFindings"`
 }
 
@@ -279,6 +286,7 @@ type FindingLocation struct {
 	DependencyContext DependencyContext `json:"dependencyContext"`
 	IsDev             *bool             `json:"isDev,omitempty"`
 	IsOptional        *bool             `json:"isOptional,omitempty"`
+	IsTestProject     bool              `json:"isTestProject,omitempty"`
 }
 
 // FindingDependencyContext summarizes how the package is referenced across locations.
@@ -343,7 +351,9 @@ type Finding struct {
 	ThreatIntel       *ThreatIntel             `json:"threatIntel,omitempty"`
 	Remediation       []RemediationCandidate   `json:"remediation"`
 	RecommendedFix    string                   `json:"recommendedFix,omitempty"`
+	UpgradeType       string                   `json:"upgradeType,omitempty"` // patch | minor | major
 	IsFixable         bool                     `json:"isFixable"`
+	TestOnly          bool                     `json:"testOnly,omitempty"`
 	Limitations       []string                 `json:"limitations"`
 }
 

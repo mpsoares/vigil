@@ -29,7 +29,7 @@
         "assessmentBoundary"
       ],
       "properties": {
-        "schemaVersion": { "type": "string", "const": "1.2.0" },
+        "schemaVersion": { "type": "string", "const": "1.3.0" },
         "toolVersion": { "type": "string" },
         "scanTimestamp": { "type": "string", "format": "date-time" },
         "targetPath": { "type": "string" },
@@ -51,8 +51,10 @@
           ],
           "properties": {
             "ecosystem": { "type": "string", "enum": ["all", "nuget", "npm"] },
-            "format": { "type": "string", "enum": ["table", "json", "markdown", "sarif", "csv"] },
+            "format": { "type": "string", "enum": ["table", "json", "markdown", "action-md", "html", "sarif", "csv"] },
             "output": { "type": "string" },
+            "outputDir": { "type": "string" },
+            "splitBy": { "type": "string", "enum": ["service", "package"] },
             "failOn": { "type": "string", "enum": ["low", "medium", "high", "critical", "none"] },
             "failOnUnknown": { "type": "boolean" },
             "failOnFixableOnly": { "type": "boolean" },
@@ -66,6 +68,8 @@
             "unfixableOnly": { "type": "boolean" },
             "prodOnly": { "type": "boolean" },
             "excludeOptional": { "type": "boolean" },
+            "excludeTestProjects": { "type": "boolean" },
+            "quickWinsOnly": { "type": "boolean" },
             "directOnly": { "type": "boolean" },
             "groupBy": { "type": "string", "enum": ["finding", "package", "project"] },
             "view": { "type": "string", "enum": ["summary", "compact", "detailed"] },
@@ -130,6 +134,9 @@
         "optionalFindings": { "type": "integer", "minimum": 0 },
         "fixableFindings": { "type": "integer", "minimum": 0 },
         "unfixableFindings": { "type": "integer", "minimum": 0 },
+        "quickWinFindings": { "type": "integer", "minimum": 0 },
+        "majorUpgradeFindings": { "type": "integer", "minimum": 0 },
+        "testOnlyFindings": { "type": "integer", "minimum": 0 },
         "knownExploitedFindings": { "type": "integer", "minimum": 0 }
       }
     },
@@ -233,7 +240,8 @@
                 "localAlias": { "type": "string" },
                 "dependencyContext": { "type": "string", "enum": ["direct", "transitive", "unknown"] },
                 "isDev": { "type": "boolean" },
-                "isOptional": { "type": "boolean" }
+                "isOptional": { "type": "boolean" },
+                "isTestProject": { "type": "boolean" }
               }
             }
           },
@@ -306,7 +314,9 @@
             }
           },
           "recommendedFix": { "type": "string" },
+          "upgradeType": { "type": "string", "enum": ["patch", "minor", "major"] },
           "isFixable": { "type": "boolean" },
+          "testOnly": { "type": "boolean" },
           "limitations": { "type": "array", "items": { "type": "string" } }
         }
       }

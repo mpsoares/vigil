@@ -207,3 +207,23 @@ func cmpInt(a, b int) int {
 	}
 	return 0
 }
+
+// ClassifyUpgrade determines whether upgrading from installed to target is a
+// "patch", "minor", or "major" SemVer jump (or "" if indeterminate/not an upgrade).
+func ClassifyUpgrade(installed, target string) string {
+	pi := Parse(installed)
+	pt := Parse(target)
+	if !pi.Valid || !pt.Valid {
+		return ""
+	}
+	if CompareParsed(pt, pi) <= 0 {
+		return ""
+	}
+	if pt.Major > pi.Major {
+		return "major"
+	}
+	if pt.Minor > pi.Minor {
+		return "minor"
+	}
+	return "patch"
+}

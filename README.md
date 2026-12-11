@@ -80,6 +80,15 @@ Key TUI controls inside the Results Explorer:
 # CI gate: emit SARIF 2.1.0 for GitHub / Azure DevOps, ignore dev-only vulns in policy
 .\vigil.exe scan . --format sarif --output scan.sarif --fail-on high --ignore-dev-in-policy --fail-on-fixable-only
 
+# Developer-ready HTML report for Outlook/Gmail email or Azure DevOps Work Item description
+.\vigil.exe scan . --format html --min-severity high --prod-only --exclude-test-projects --enrich all --output remediation.html
+
+# Split a multi-project monorepo into one Azure DevOps checklist Markdown ticket per service (+ index.md)
+.\vigil.exe scan . --min-severity high --prod-only --enrich all --split-by service --output-dir ./ado-tickets
+
+# Split by package (one cross-cutting ticket per vulnerable package + HTML executive digest)
+.\vigil.exe scan . --min-severity high --format html --split-by package --output-dir ./pkg-tickets
+
 # Enrich with CISA KEV + FIRST EPSS and fail CI on actively exploited CVEs
 .\vigil.exe scan . --no-tui --enrich all --fail-on-kev --sort epss
 
@@ -115,13 +124,17 @@ Key TUI controls inside the Results Explorer:
 | `--min-epss <0.0-1.0>` | `0` | Show only findings with FIRST EPSS score ≥ threshold (auto-enables `--enrich epss`) |
 | `--prod-only`, `--exclude-dev` | `false` | Exclude dev-only dependencies from reported findings |
 | `--exclude-optional` | `false` | Exclude optional-only dependencies from reported findings |
+| `--exclude-test-projects` | `false` | Exclude findings appearing only in test projects (`*.Tests`, `*TestClient`) |
+| `--quick-wins-only` | `false` | Show only Patch/Minor fixable upgrades (low breaking-change risk) |
 | `--direct-only` | `false` | Show only direct dependencies |
 
 #### Output & Presentation
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format <table\|json\|markdown\|sarif\|csv>` | `table` | Output format (`stdout` or `--output`) |
-| `--output <path>` | _(stdout)_ | Write formatted output atomically via temporary file + rename |
+| `--format <table\|json\|markdown\|action-md\|html\|sarif\|csv>` | `table` | Output format (`action-md` = ADO/GitHub checklist, `html` = email/ADO HTML) |
+| `--output <path>` | _(stdout)_ | Write formatted output atomically to `<path>` |
+| `--split-by <service\|package>` | _(none)_ | Generate one focused work-item file per service or package (requires `--output-dir`) |
+| `--output-dir <dir>` | _(none)_ | Output directory for `--split-by` work items + `index.md`/`index.html` digest |
 | `--group-by <finding\|package\|project>` | `finding` | Group rows by individual advisory finding, upgradeable package, or project |
 | `--view <summary\|compact\|detailed>` | `compact` | Table density (`summary` = executive header + top hotspots) |
 | `--sort <cvss\|severity\|package\|count>` | `cvss` | Deterministic sort order (`cvss` sorts severity DESC, then CVSS score DESC) |

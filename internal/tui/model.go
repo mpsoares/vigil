@@ -198,8 +198,8 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		excludePaths:   strings.Join(opts.ExcludePaths, ","),
 		excludePkgs:    strings.Join(exPkgs, ","),
 		excludeAdvs:    strings.Join(opts.ExcludeAdvisories, ","),
-		exportFormats:  []string{"json", "markdown", "sarif", "csv", "table"},
-		exportPath:     "vigil-report.json",
+		exportFormats:  []string{"action-md", "html", "json", "markdown", "sarif", "csv", "table"},
+		exportPath:     "vigil-report.md",
 	}
 	if opts.AutoRunTUI {
 		m.screen = screenScanning
@@ -877,11 +877,13 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) updateDefaultExportFilename() {
 	ext := map[string]string{
-		"json":     ".json",
-		"markdown": ".md",
-		"sarif":    ".sarif",
-		"csv":      ".csv",
-		"table":    ".txt",
+		"action-md": ".md",
+		"html":      ".html",
+		"json":      ".json",
+		"markdown":  ".md",
+		"sarif":     ".sarif",
+		"csv":       ".csv",
+		"table":     ".txt",
 	}[m.exportFormats[m.exportFmtIdx]]
 	if strings.HasPrefix(m.exportPath, "vigil-report.") || strings.TrimSpace(m.exportPath) == "" {
 		m.exportPath = "vigil-report" + ext
@@ -966,6 +968,10 @@ func (m *Model) performExport() {
 	switch format {
 	case "json":
 		data, err = render.FormatJSON(m.outcome.Report)
+	case "action-md":
+		data = render.FormatActionMarkdown(m.outcome.Report)
+	case "html":
+		data = render.FormatHTML(m.outcome.Report)
 	case "markdown":
 		data = render.FormatMarkdown(m.outcome.Report, rOpts)
 	case "sarif":
@@ -1515,7 +1521,7 @@ func (m Model) viewExport() string {
 	var form strings.Builder
 	form.WriteString(m.theme.title.Render("Export Current Filtered Report") + "\n\n")
 
-	fmtLine := fmt.Sprintf("%-14s < %s >  %s", "Format:", m.exportFormats[m.exportFmtIdx], m.theme.dim.Render("(←/→ cycle: json, markdown, sarif, csv, table)"))
+	fmtLine := fmt.Sprintf("%-14s < %s >  %s", "Format:", m.exportFormats[m.exportFmtIdx], m.theme.dim.Render("(←/→ cycle: action-md, html, json, markdown, sarif, csv, table)"))
 	if m.exportFocus == 0 {
 		form.WriteString(m.theme.activeRow.Render("▶ "+fmtLine) + "\n")
 	} else {

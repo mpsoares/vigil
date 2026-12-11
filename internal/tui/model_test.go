@@ -206,12 +206,13 @@ func TestTUI_Config_Scan_Filters_Detail_Coverage_And_Export(t *testing.T) {
 	// Toggle back to Findings tab
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
 
-	// Open Export modal ('e'), set path to temp dir, export JSON atomically
+	// Open Export modal ('e'), pick JSON format, set path to temp dir, export JSON atomically
 	outFile := filepath.Join(t.TempDir(), "tui-export.json")
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
 	if m.screen != screenExport {
 		t.Fatalf("expected screenExport")
 	}
+	m.exportFmtIdx = 2 // json
 	m.exportPath = outFile
 	m.exportFocus = 2
 	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})

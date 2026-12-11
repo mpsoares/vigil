@@ -86,7 +86,11 @@ func TestParseArgs_InvalidInputs(t *testing.T) {
 	cases := [][]string{
 		{"scan", "--unknown-flag"},
 		{"scan", "--ecosystem", "pypi"},
-		{"scan", "--format", "html"},
+		{"scan", "--format", "pdf"},
+		{"scan", "--split-by", "team"},
+		{"scan", "--split-by", "service"},
+		{"scan", "--output-dir", "out"},
+		{"scan", "--split-by", "service", "--output-dir", "out", "--output", "file.md"},
 		{"scan", "--fail-on", "severe"},
 		{"scan", "--timeout", "0"},
 		{"scan", "--timeout", "-5"},

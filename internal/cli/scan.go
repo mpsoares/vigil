@@ -188,9 +188,11 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		UnfixableOnly:   opts.UnfixableOnly,
 		KEVOnly:         opts.KEVOnly,
 		MinEPSS:         opts.MinEPSS,
-		ProdOnly:        opts.ProdOnly,
-		ExcludeOptional: opts.ExcludeOptional,
-		DirectOnly:      opts.DirectOnly,
+		ProdOnly:            opts.ProdOnly,
+		ExcludeOptional:     opts.ExcludeOptional,
+		ExcludeTestProjects: opts.ExcludeTestProjects,
+		QuickWinsOnly:       opts.QuickWinsOnly,
+		DirectOnly:          opts.DirectOnly,
 	})
 	engine.SortFindings(filteredFindings, opts.Sort)
 
@@ -259,9 +261,24 @@ func emitAndExit(report model.AssessmentReport, opts Options, stdout, stderr io.
 		MaxWidth:     opts.MaxWidth,
 	}
 
+	if opts.SplitBy != "" && opts.OutputDir != "" {
+		summary, err := render.WriteSplitReports(report, opts.SplitBy, opts.Format, opts.OutputDir, renderOpts)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: failed to write split reports to %q: %v\n", opts.OutputDir, err)
+			return model.ExitOperationalError
+		}
+		fmt.Fprintf(stdout, "Generated %d %s work-item report(s) in %s (index: %s)\n",
+			len(summary.Entries), opts.Format, summary.OutputDir, summary.IndexPath)
+		return model.ComputeExitCode(report.AssessmentStatus, report.PolicyStatus)
+	}
+
 	switch opts.Format {
 	case "json":
 		formatted, err = render.FormatJSON(report)
+	case "action-md":
+		formatted = render.FormatActionMarkdown(report)
+	case "html":
+		formatted = render.FormatHTML(report)
 	case "markdown":
 		formatted = render.FormatMarkdown(report, renderOpts)
 	case "sarif":

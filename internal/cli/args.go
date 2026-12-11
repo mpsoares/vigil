@@ -22,8 +22,10 @@ type Options struct {
 	Ecosystem           string   // all | nuget | npm
 	Sources             []string // osv | ghsa | local:<path>
 	Enrichments         []string // kev | epss
-	Format              string   // table | json | markdown | sarif | csv
+	Format              string   // table | json | markdown | action-md | html | sarif | csv
 	Output              string
+	OutputDir           string
+	SplitBy             string // "" | service | package
 	FailOn              string // low | medium | high | critical | none
 	FailOnUnknown       bool
 	FailOnFixableOnly   bool
@@ -40,9 +42,11 @@ type Options struct {
 	UnfixableOnly     bool
 	KEVOnly           bool
 	MinEPSS           float64
-	ProdOnly          bool
-	ExcludeOptional   bool
-	DirectOnly        bool
+	ProdOnly            bool
+	ExcludeOptional     bool
+	ExcludeTestProjects bool
+	QuickWinsOnly       bool
+	DirectOnly          bool
 	ExcludeAdvisories []string
 
 	GroupBy      string // finding | package | project
@@ -203,14 +207,14 @@ func ParseArgs(args []string) (Options, error) {
 				}
 				v = strings.ToLower(strings.TrimSpace(v))
 				switch v {
-				case "table", "json", "markdown", "md", "sarif", "csv":
+				case "table", "json", "markdown", "md", "action-md", "html", "sarif", "csv":
 					if v == "md" {
 						v = "markdown"
 					}
 					opts.Format = v
 					opts.ExplicitCLIMode = true
 				default:
-					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, sarif, csv", v)
+					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, action-md, html, sarif, csv", v)
 				}
 			case "--output":
 				v, err := nextVal()
@@ -221,6 +225,27 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, errors.New("--output path cannot be empty")
 				}
 				opts.Output = v
+				opts.ExplicitCLIMode = true
+			case "--output-dir":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				if strings.TrimSpace(v) == "" {
+					return opts, errors.New("--output-dir path cannot be empty")
+				}
+				opts.OutputDir = v
+				opts.ExplicitCLIMode = true
+			case "--split-by":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				v = strings.ToLower(strings.TrimSpace(v))
+				if v != "service" && v != "package" {
+					return opts, fmt.Errorf("invalid --split-by %q; expected one of: service, package", v)
+				}
+				opts.SplitBy = v
 				opts.ExplicitCLIMode = true
 			case "--fail-on":
 				v, err := nextVal()
@@ -339,6 +364,16 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.ExcludeOptional = true
+			case "--exclude-test-projects":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.ExcludeTestProjects = true
+			case "--quick-wins-only":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.QuickWinsOnly = true
 			case "--direct-only":
 				if err := rejectVal(); err != nil {
 					return opts, err
@@ -510,12 +545,33 @@ func ParseArgs(args []string) (Options, error) {
 	if explicitTUI && opts.NoTUI {
 		return opts, errors.New("--tui and --no-tui cannot be used together")
 	}
+	if opts.SplitBy != "" && opts.OutputDir == "" {
+		return opts, errors.New("--split-by requires --output-dir <dir>")
+	}
+	if opts.OutputDir != "" && opts.SplitBy == "" {
+		return opts, errors.New("--output-dir requires --split-by <service|package>")
+	}
+	if opts.Output != "" && opts.OutputDir != "" {
+		return opts, errors.New("--output and --output-dir cannot be used together")
+	}
+	if opts.SplitBy != "" && opts.Format == "table" && !hasFormatFlag(rest) {
+		opts.Format = "action-md"
+	}
 	// If user ran without a subcommand but explicitly requested a CLI output format/file, run non-interactively.
 	if opts.Subcommand == "" && !explicitTUI && opts.ExplicitCLIMode {
 		opts.RunTUI = false
 	}
 
 	return opts, nil
+}
+
+func hasFormatFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--format" || strings.HasPrefix(a, "--format=") {
+			return true
+		}
+	}
+	return false
 }
 
 func splitFlag(arg string) (name, val string, hasEq bool) {
@@ -697,6 +753,8 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		Enrichments:         enrichments,
 		Format:              o.Format,
 		Output:              o.Output,
+		OutputDir:           o.OutputDir,
+		SplitBy:             o.SplitBy,
 		FailOn:              o.FailOn,
 		FailOnUnknown:       o.FailOnUnknown,
 		FailOnFixableOnly:   o.FailOnFixableOnly,
@@ -714,6 +772,8 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		MinEPSS:             o.MinEPSS,
 		ProdOnly:            o.ProdOnly,
 		ExcludeOptional:     o.ExcludeOptional,
+		ExcludeTestProjects: o.ExcludeTestProjects,
+		QuickWinsOnly:       o.QuickWinsOnly,
 		DirectOnly:          o.DirectOnly,
 		GroupBy:             o.GroupBy,
 		View:                o.View,
