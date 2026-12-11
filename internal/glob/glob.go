@@ -1,13 +1,15 @@
 package glob
 
 import (
-	"path/filepath"
+	"path"
 	"strings"
 )
 
-// NormalizePath converts OS path separators to forward slashes and strips leading "./".
+// NormalizePath converts both Windows and POSIX path separators to forward slashes
+// and strips leading "./", behaving identically across operating systems.
 func NormalizePath(p string) string {
-	n := filepath.ToSlash(filepath.Clean(p))
+	n := strings.ReplaceAll(p, "\\", "/")
+	n = path.Clean(n)
 	n = strings.TrimPrefix(n, "./")
 	if n == "." {
 		return ""

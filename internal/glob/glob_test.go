@@ -18,6 +18,7 @@ func TestMatchPath(t *testing.T) {
 		{"**/*.csproj", "App.csproj", true},
 		{"src/?pp/package.json", "src/app/package.json", true},
 		{"vendor\\**", "vendor/lib/package.json", true},
+		{"vendor\\**", "vendor\\lib\\package.json", true},
 		{"other/**", "src/app/package.json", false},
 	}
 	for _, tc := range cases {
