@@ -1,0 +1,21 @@
+{
+  "version": 3,
+  "targets": {
+    "net8.0": {
+      "CoreWCF.Primitives/1.5.2": { "type": "package" },
+      "Newtonsoft.Json/12.0.1": { "type": "package" },
+      "System.Net.Http/4.3.0": { "type": "package" }
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net8.0": [
+      "CoreWCF.Primitives >= 1.5.2",
+      "Newtonsoft.Json >= 12.0.1"
+    ]
+  },
+  "project": {
+    "frameworks": {
+      "net8.0": { "targetAlias": "net8.0", "dependencies": { "CoreWCF.Primitives": {}, "Newtonsoft.Json": {} } }
+    }
+  }
+}

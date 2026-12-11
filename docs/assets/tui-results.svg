@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 520" width="1040" height="520">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0b1020"/>
+    </linearGradient>
+    <filter id="shadow2" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+  <rect x="16" y="12" width="1008" height="492" rx="12" fill="url(#bg2)" stroke="#334155" stroke-width="1.5" filter="url(#shadow2)"/>
+  <rect x="16" y="12" width="1008" height="36" rx="12" fill="#1e293b"/>
+  <rect x="16" y="36" width="1008" height="12" fill="#1e293b"/>
+  <circle cx="38" cy="30" r="6" fill="#ef4444"/>
+  <circle cx="58" cy="30" r="6" fill="#f59e0b"/>
+  <circle cx="78" cy="30" r="6" fill="#22c55e"/>
+  <text x="520" y="34" fill="#94a3b8" font-family="'Cascadia Code','JetBrains Mono',Consolas,monospace" font-size="12" text-anchor="middle">vigil — Interactive Results Explorer (acme-shop · NuGet + npm)</text>
+
+  <g font-family="'Cascadia Code','JetBrains Mono',Consolas,monospace" font-size="12.5">
+    <!-- Top Status Bar -->
+    <text x="34" y="74" fill="#e2e8f0">
+      <tspan fill="#38bdf8" font-weight="700">vigil v1.4.0</tspan>  |  Target: examples/acme-shop  |  Status: <tspan fill="#4ade80" font-weight="700">complete</tspan>  |  Policy: <tspan fill="#f87171" font-weight="700">fail</tspan>  |  Coverage: <tspan fill="#4ade80" font-weight="700">3/3 (100.0%)</tspan>
+    </text>
+
+    <!-- Severity & Scope Line -->
+    <text x="34" y="96" fill="#e2e8f0">
+      <tspan fill="#f87171" font-weight="700">CRIT</tspan> 4   <tspan fill="#fb923c" font-weight="700">HIGH</tspan> 23   <tspan fill="#facc15" font-weight="700">MED</tspan> 31   <tspan fill="#38bdf8">LOW</tspan> 5   <tspan fill="#94a3b8">UNK</tspan> 0   │   Prod: 39  Dev: 24  Direct: 58  Fixable: 63  <tspan fill="#f87171" font-weight="700">KEV: 1</tspan>   │   63/63 (9 pkgs)
+    </text>
+
+    <!-- Filter Chips -->
+    <rect x="34" y="108" width="84" height="22" rx="4" fill="#4f46e5"/>
+    <text x="76" y="123" fill="#ffffff" font-weight="700" font-size="11.5" text-anchor="middle">Findings</text>
+
+    <rect x="124" y="108" width="106" height="22" rx="4" fill="#1e293b"/>
+    <text x="177" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">Coverage (3)</text>
+
+    <rect x="246" y="108" width="76" height="22" rx="4" fill="#1e293b"/>
+    <text x="284" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">Sev:ALL</text>
+
+    <rect x="328" y="108" width="72" height="22" rx="4" fill="#1e293b"/>
+    <text x="364" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">Fixable</text>
+
+    <rect x="406" y="108" width="86" height="22" rx="4" fill="#1e293b"/>
+    <text x="449" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">Prod-Only</text>
+
+    <rect x="498" y="108" width="66" height="22" rx="4" fill="#1e293b"/>
+    <text x="531" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">Direct</text>
+
+    <rect x="570" y="108" width="52" height="22" rx="4" fill="#1e293b"/>
+    <text x="596" y="123" fill="#94a3b8" font-size="11.5" text-anchor="middle">KEV</text>
+
+    <rect x="628" y="108" width="114" height="22" rx="4" fill="#4f46e5"/>
+    <text x="685" y="123" fill="#ffffff" font-weight="700" font-size="11.5" text-anchor="middle">Group:package</text>
+
+    <rect x="748" y="108" width="90" height="22" rx="4" fill="#0f766e"/>
+    <text x="793" y="123" fill="#ffffff" font-weight="700" font-size="11.5" text-anchor="middle">Sort:epss</text>
+
+    <line x1="34" y1="142" x2="1006" y2="142" stroke="#334155" stroke-width="1"/>
+
+    <!-- Table Header -->
+    <text x="34" y="162" fill="#93c5fd" font-weight="700" xml:space="preserve">  MAX SEV                ECO    PACKAGE                           VERSION  CONTEXT         ADVISORIES       TARGET FIX  PROJECTS</text>
+
+    <!-- Selected Row 1 (KEV) -->
+    <rect x="30" y="170" width="980" height="24" rx="4" fill="#312e81"/>
+    <text x="34" y="186" fill="#ffffff" font-weight="700" xml:space="preserve">▶ HIGH (7.5) KEV E:76%   npm    vite                              5.1.5    direct,dev      21 (2H 16M 3L)   &gt;= 6.4.4    Web/Storefront/package.json</text>
+
+    <!-- Rows 2..9 -->
+    <text x="34" y="212" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#f87171" font-weight="700">CRITICAL (9.9) E:73%</tspan>   NuGet  Microsoft.AspNetCore.Server.K..   2.2.0    direct          1 (1C)           <tspan fill="#4ade80">&gt;= 2.3.6</tspan>    Services/OrdersApi/OrdersApi.cs..</text>
+    <text x="34" y="236" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#f87171" font-weight="700">CRITICAL (9.8) E:30%</tspan>   NuGet  System.Text.Encodings.Web         4.5.0    transitive      1 (1C)           <tspan fill="#4ade80">&gt;= 4.5.1</tspan>    Services/OrdersApi/OrdersApi.cs..</text>
+    <text x="34" y="260" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#fb923c" font-weight="700">HIGH (7.5) E:27%</tspan>       NuGet  Newtonsoft.Json                   12.0.1   direct          1 (1H)           <tspan fill="#facc15">&gt;= 13.0.1</tspan>   2 projects</text>
+    <text x="34" y="284" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#fb923c" font-weight="700">HIGH (8.1) E:14%</tspan>       npm    lodash (alias:my-lodash)          4.17.20  direct          4 (2H 2M)        <tspan fill="#4ade80">&gt;= 4.18.0</tspan>   Web/Storefront/package.json</text>
+    <text x="34" y="308" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#fb923c" font-weight="700">HIGH (7.5) E:13%</tspan>       NuGet  System.Net.Http                   4.3.0    transitive      1 (1H)           <tspan fill="#4ade80">&gt;= 4.3.4</tspan>    Services/BillingApi/BillingApi...</text>
+    <text x="34" y="332" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#fb923c" font-weight="700">HIGH (8.6) E:12%</tspan>       npm    axios                             0.21.1   direct          24 (12H 11M 1L)  <tspan fill="#4ade80">&gt;= 0.33.0</tspan>   Web/Storefront/package.json</text>
+    <text x="34" y="356" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#f87171" font-weight="700">CRITICAL (9.2) E:1%</tspan>    npm    cross-spawn                       7.0.3    transitive,dev  3 (1C 2H)        <tspan fill="#4ade80">&gt;= 7.1.1</tspan>    Web/Storefront/package.json</text>
+    <text x="34" y="380" fill="#e2e8f0" xml:space="preserve">  <tspan fill="#f87171" font-weight="700">CRITICAL (10.0) E:0%</tspan>   NuGet  CoreWCF.Primitives                1.5.2    direct          7 (1C 3H 2M 1L)  <tspan fill="#4ade80">&gt;= 1.8.1</tspan>    Services/BillingApi/BillingApi...</text>
+
+    <line x1="34" y1="436" x2="1006" y2="436" stroke="#334155" stroke-width="1"/>
+    <text x="34" y="458" fill="#4ade80" font-size="12">Scan finished in 1.4s (63 findings across 9 packages · OSV + CISA KEV + FIRST EPSS)</text>
+    <text x="34" y="480" fill="#64748b" font-size="11.5">↑/↓ select • Enter details • 1-5 sev • f fix • p prod • d direct • x KEV • g group • o sort • / search • v cov • e export • c cfg • ? help • q quit</text>
+  </g>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 500" width="980" height="500">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0b1020"/>
+    </linearGradient>
+    <filter id="shadow3" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+  <rect x="16" y="12" width="948" height="472" rx="12" fill="url(#bg3)" stroke="#334155" stroke-width="1.5" filter="url(#shadow3)"/>
+  <rect x="16" y="12" width="948" height="36" rx="12" fill="#1e293b"/>
+  <rect x="16" y="36" width="948" height="12" fill="#1e293b"/>
+  <circle cx="38" cy="30" r="6" fill="#ef4444"/>
+  <circle cx="58" cy="30" r="6" fill="#f59e0b"/>
+  <circle cx="78" cy="30" r="6" fill="#22c55e"/>
+  <text x="490" y="34" fill="#94a3b8" font-family="'Cascadia Code','JetBrains Mono',Consolas,monospace" font-size="12" text-anchor="middle">vigil — Detail Inspector (NuGet CoreWCF.Primitives@1.5.2)</text>
+
+  <g font-family="'Cascadia Code','JetBrains Mono',Consolas,monospace" font-size="12.5">
+    <rect x="34" y="64" width="912" height="384" rx="8" fill="#0f172a" stroke="#6366f1" stroke-width="1.3"/>
+
+    <text x="54" y="92" fill="#38bdf8" font-weight="700" font-size="15">NuGet  CoreWCF.Primitives@1.5.2</text>
+    <text x="54" y="116" fill="#e2e8f0">Context:       direct</text>
+    <text x="54" y="136" fill="#e2e8f0">Advisories:    7 (1C 3H 2M 1L)</text>
+    <text x="54" y="156" fill="#4ade80" font-weight="700">Target Fix:    &gt;= 1.8.1  (MINOR — resolves 7/7 advisories)</text>
+    <text x="54" y="178" fill="#cbd5e1">Projects:</text>
+    <text x="54" y="198" fill="#e2e8f0">  • Services/BillingApi/BillingApi.csproj [net8.0]</text>
+
+    <text x="54" y="228" fill="#93c5fd" font-weight="700">Advisories Affecting This Package:</text>
+
+    <text x="54" y="254" fill="#e2e8f0">  <tspan fill="#f87171" font-weight="700">CRITICAL (10.0)</tspan>  <tspan fill="#38bdf8" font-weight="700">GHSA-xjr9-gg9q-jx3v</tspan>  [fixed &gt;= 1.8.1]</text>
+    <text x="54" y="274" fill="#cbd5e1">    Aliases: CVE-2026-54782</text>
+    <text x="54" y="294" fill="#e2e8f0">    Summary: CoreWCF: Authentication bypass in CoreWCF SAML 1.1 / 2.0 token signature validation</text>
+    <text x="54" y="314" fill="#94a3b8">    Vector:  CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H</text>
+    <text x="54" y="334" fill="#60a5fa">    Ref:     https://github.com/CoreWCF/CoreWCF/security/advisories/GHSA-xjr9-gg9q-jx3v</text>
+
+    <text x="54" y="366" fill="#e2e8f0">  <tspan fill="#fb923c" font-weight="700">HIGH (7.4)</tspan>       <tspan fill="#38bdf8" font-weight="700">GHSA-48pq-2xq3-c2m4</tspan>  [fixed &gt;= 1.8.1]</text>
+    <text x="54" y="386" fill="#cbd5e1">    Aliases: CVE-2026-54781</text>
+    <text x="54" y="406" fill="#e2e8f0">    Summary: CoreWCF: SAML SubjectConfirmation methods and holder-of-key proof keys not enforced</text>
+    <text x="54" y="426" fill="#60a5fa">    Ref:     https://github.com/CoreWCF/CoreWCF/security/advisories/GHSA-48pq-2xq3-c2m4</text>
+
+    <text x="34" y="468" fill="#64748b" font-size="11.5">↑/↓/PgUp/PgDn scroll  •  Esc / Enter / Backspace back to results</text>
+  </g>
+</svg>

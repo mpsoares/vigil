@@ -1,0 +1,12 @@
+{
+  "name": "@acme-shop/storefront",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "axios": "0.21.1",
+    "my-lodash": "npm:lodash@4.17.20"
+  },
+  "devDependencies": {
+    "vite": "5.1.5"
+  }
+}

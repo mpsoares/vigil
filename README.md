@@ -3,7 +3,11 @@
 [![CI](https://github.com/mpsoares/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/mpsoares/vigil/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`vigil` is a cross-platform CLI & interactive TUI tool (Windows and Linux) that inspects local NuGet and npm dependency inventories, queries one or more vulnerability advisory sources ([OSV](https://api.osv.dev/v1), [GitHub Advisory Database](https://api.github.com/advisories), or offline/custom local OSV JSON feeds), optionally enriches matched CVEs with **CISA KEV** and **FIRST EPSS** threat intelligence, and produces deterministic `table`, `json`, `markdown`, `sarif`, and `csv` results for developers and CI pipelines.
+`vigil` is a cross-platform CLI & interactive TUI tool (Windows and Linux) that inspects local NuGet and npm dependency inventories, queries one or more vulnerability advisory sources ([OSV](https://api.osv.dev/v1), [GitHub Advisory Database](https://api.github.com/advisories), or offline/custom local OSV JSON feeds), optionally enriches matched CVEs with **CISA KEV** and **FIRST EPSS** threat intelligence, and produces deterministic `table`, `json`, `markdown`, `action-md`, `html`, `sarif`, and `csv` results for developers and CI pipelines.
+
+> **Interactive Showcase & Printable Pamphlet:** Open [docs/index.html](docs/index.html) (or enable GitHub Pages on `/docs` for `https://mpsoares.github.io/vigil/`) to explore animated usage walkthroughs, TUI screenshots, and a live generated HTML remediation report built from the synthetic [examples/acme-shop](examples/acme-shop) demo repo.
+
+![vigil Interactive TUI Results Explorer](docs/assets/tui-results.svg)
 
 ## Assessment Boundary
 

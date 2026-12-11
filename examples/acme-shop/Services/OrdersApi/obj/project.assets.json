@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "targets": {
+    "net8.0": {
+      "Newtonsoft.Json/12.0.1": { "type": "package" },
+      "Microsoft.AspNetCore.Server.Kestrel.Core/2.2.0": { "type": "package" },
+      "System.Text.Encodings.Web/4.5.0": { "type": "package" }
+    },
+    "net9.0": {
+      "Newtonsoft.Json/12.0.1": { "type": "package" },
+      "System.Text.Encodings.Web/4.5.0": { "type": "package" }
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net8.0": [
+      "Newtonsoft.Json >= 12.0.1",
+      "Microsoft.AspNetCore.Server.Kestrel.Core >= 2.2.0"
+    ],
+    "net9.0": [
+      "Newtonsoft.Json >= 12.0.1"
+    ]
+  },
+  "project": {
+    "frameworks": {
+      "net8.0": { "targetAlias": "net8.0", "dependencies": { "Newtonsoft.Json": {}, "Microsoft.AspNetCore.Server.Kestrel.Core": {} } },
+      "net9.0": { "targetAlias": "net9.0", "dependencies": { "Newtonsoft.Json": {} } }
+    }
+  }
+}
