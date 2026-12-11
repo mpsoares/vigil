@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // FormatSARIF renders an AssessmentReport as SARIF 2.1.0 JSON for GitHub Code Scanning,
@@ -110,6 +110,15 @@ func FormatSARIF(report model.AssessmentReport) ([]byte, error) {
 		if f.DependencyContext.IsDev != nil {
 			resProps["isDev"] = *f.DependencyContext.IsDev
 		}
+		if f.ThreatIntel != nil {
+			resProps["knownExploited"] = f.ThreatIntel.KnownExploited
+			if f.ThreatIntel.EPSSScore != nil {
+				resProps["epssScore"] = *f.ThreatIntel.EPSSScore
+			}
+			if f.ThreatIntel.EPSSPercentile != nil {
+				resProps["epssPercentile"] = *f.ThreatIntel.EPSSPercentile
+			}
+		}
 
 		results = append(results, sarifResult{
 			RuleID:     f.Advisory.ID,
@@ -137,7 +146,7 @@ func FormatSARIF(report model.AssessmentReport) ([]byte, error) {
 			{
 				"tool": map[string]any{
 					"driver": map[string]any{
-						"name":           "pkg-assess",
+						"name":           "vigil",
 						"version":        report.Metadata.ToolVersion,
 						"informationUri": "https://api.osv.dev/v1",
 						"rules":          rules,

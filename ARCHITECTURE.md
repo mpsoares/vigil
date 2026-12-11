@@ -1,14 +1,14 @@
-# pkg-assess Architecture (V1)
+# vigil Architecture (V1)
 
 ## Overview
 
-`pkg-assess` is organized as a modular Go CLI with strict separation between inventory discovery/parsing, advisory lookup, finding normalization/policy evaluation, external subprocess execution, and output rendering.
+`vigil` is organized as a modular Go CLI with strict separation between inventory discovery/parsing, advisory lookup, finding normalization/policy evaluation, external subprocess execution, and output rendering.
 
 ## Package Layout
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/pkg-assess` | Minimal process entrypoint invoking `cli.App` with `os.Stdout`/`os.Stderr` |
+| `cmd/vigil` | Minimal process entrypoint invoking `cli.App` with `os.Stdout`/`os.Stderr` |
 | `internal/version` | Semantic tool version (`1.0.0`) and JSON report schema version (`1.0.0`) |
 | `internal/model` | Canonical domain structs (`AssessmentReport`, `Finding`, `CoverageSummary`, `Metrics`) and exit-code precedence (`ComputeExitCode`) |
 | `internal/glob` | Cross-platform path (`*`, `?`, `**`) and package wildcard matching |

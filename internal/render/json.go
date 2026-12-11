@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // FormatJSON renders an AssessmentReport as deterministic, indented UTF-8 JSON without HTML escaping.

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"pkg-assess/internal/model"
-	"pkg-assess/internal/version"
+	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/version"
 )
 
 func TestParseArgs_Defaults(t *testing.T) {
@@ -84,8 +84,6 @@ func TestParseArgs_AllOptionsAndTargetOrder(t *testing.T) {
 
 func TestParseArgs_InvalidInputs(t *testing.T) {
 	cases := [][]string{
-		{},
-		{"unknown"},
 		{"scan", "--unknown-flag"},
 		{"scan", "--ecosystem", "pypi"},
 		{"scan", "--format", "html"},
@@ -100,6 +98,8 @@ func TestParseArgs_InvalidInputs(t *testing.T) {
 		{"scan", "--output", ""},
 		{"scan", "--no-color=true"},
 		{"scan", "dir1", "dir2"},
+		{"scan", "--tui", "--no-tui"},
+		{"dir1", "dir2"},
 	}
 
 	for _, tc := range cases {
@@ -139,7 +139,7 @@ func TestApp_HelpAndVersionAndStreamSeparation(t *testing.T) {
 	if code != model.ExitOK {
 		t.Fatalf("expected exit 0 for --version, got %d", code)
 	}
-	if strings.TrimSpace(out.String()) != "pkg-assess "+version.Version {
+	if strings.TrimSpace(out.String()) != "vigil "+version.Version {
 		t.Errorf("unexpected --version output: %q", out.String())
 	}
 	if errBuf.Len() != 0 {

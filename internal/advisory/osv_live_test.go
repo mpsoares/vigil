@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // TestOSVProvider_LiveSmoke is an opt-in live OSV smoke test.

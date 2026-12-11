@@ -3,7 +3,7 @@ package advisory
 import (
 	"context"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // AdvisoryProvider abstracts vulnerability advisory lookups so additional providers can be added post-V1.

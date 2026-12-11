@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // NuGetProjectInfo captures metadata discovered from a .csproj and ancestor MSBuild props files.

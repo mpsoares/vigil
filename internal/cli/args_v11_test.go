@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestParseArgs_V11FilteringGroupingPolicyAndFormats(t *testing.T) {
@@ -44,6 +44,48 @@ func TestParseArgs_V11FilteringGroupingPolicyAndFormats(t *testing.T) {
 	}
 	if len(opts.ExcludeAdvisories) != 1 || opts.ExcludeAdvisories[0] != "CVE-2026-1234" {
 		t.Errorf("unexpected exclude advisories: %v", opts.ExcludeAdvisories)
+	}
+
+	// Verify default no-arg and target-only launch TUI by default
+	defOpts, err := ParseArgs([]string{})
+	if err != nil {
+		t.Fatalf("unexpected error for empty args: %v", err)
+	}
+	if !defOpts.RunTUI || defOpts.Target != "." || defOpts.GroupBy != "package" {
+		t.Errorf("expected empty args to default to TUI on '.', got %+v", defOpts)
+	}
+
+	targetOnly, err := ParseArgs([]string{"./my-repo"})
+	if err != nil {
+		t.Fatalf("unexpected error for target-only args: %v", err)
+	}
+	if !targetOnly.RunTUI || targetOnly.Target != "./my-repo" {
+		t.Errorf("expected target-only args to launch TUI for './my-repo', got %+v", targetOnly)
+	}
+
+	noTUI, err := ParseArgs([]string{"./my-repo", "--no-tui"})
+	if err != nil {
+		t.Fatalf("unexpected error for --no-tui: %v", err)
+	}
+	if noTUI.RunTUI || !noTUI.NoTUI || noTUI.Target != "./my-repo" {
+		t.Errorf("expected --no-tui to disable TUI, got %+v", noTUI)
+	}
+
+	// Verify 'tui' subcommand and 'scan --tui' flag still work explicitly
+	tuiOpts, err := ParseArgs([]string{"tui", "./my-repo", "--min-severity", "high"})
+	if err != nil {
+		t.Fatalf("unexpected error for tui command: %v", err)
+	}
+	if !tuiOpts.RunTUI || tuiOpts.AutoRunTUI || tuiOpts.Target != "./my-repo" || tuiOpts.GroupBy != "package" {
+		t.Errorf("unexpected tui opts: %+v", tuiOpts)
+	}
+
+	scanTUI, err := ParseArgs([]string{"scan", "./my-repo", "--tui"})
+	if err != nil {
+		t.Fatalf("unexpected error for scan --tui: %v", err)
+	}
+	if !scanTUI.RunTUI || !scanTUI.AutoRunTUI || scanTUI.Target != "./my-repo" {
+		t.Errorf("unexpected scan --tui opts: %+v", scanTUI)
 	}
 }
 

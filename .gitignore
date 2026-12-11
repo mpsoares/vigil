@@ -1,11 +1,17 @@
-# Compiled binaries
-pkg-assess
-pkg-assess.exe
-bin/
+# Compiled binaries (anchored to repo root so cmd/vigil/ is never ignored)
+/vigil
+/vigil.exe
+/pkg-assess
+/pkg-assess.exe
+*.exe~
+/bin/
 
-# Temporary atomic output files
+# Temporary atomic output & local scan reports
+.vigil-*.tmp
 .pkg-assess-*.tmp
 *.tmp
+vigil-report.*
+v10-pkgassess.md
 
 # Local IDE files
 .vscode/

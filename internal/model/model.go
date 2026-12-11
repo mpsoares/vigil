@@ -182,11 +182,15 @@ type OperationalError struct {
 // EffectiveOptions records the normalized CLI configuration used for the scan.
 type EffectiveOptions struct {
 	Ecosystem           string   `json:"ecosystem"`
+	Sources             []string `json:"sources,omitempty"`
+	Enrichments         []string `json:"enrichments,omitempty"`
 	Format              string   `json:"format"`
 	Output              string   `json:"output,omitempty"`
 	FailOn              string   `json:"failOn"`
 	FailOnUnknown       bool     `json:"failOnUnknown"`
 	FailOnFixableOnly   bool     `json:"failOnFixableOnly,omitempty"`
+	FailOnKEV           bool     `json:"failOnKev,omitempty"`
+	FailOnEPSS          float64  `json:"failOnEpss,omitempty"`
 	IgnoreDevInPolicy   bool     `json:"ignoreDevInPolicy,omitempty"`
 	FailOnUnassessed    bool     `json:"failOnUnassessed,omitempty"`
 	MinCoverage         float64  `json:"minCoverage,omitempty"`
@@ -195,6 +199,8 @@ type EffectiveOptions struct {
 	MinSeverity         string   `json:"minSeverity,omitempty"`
 	FixableOnly         bool     `json:"fixableOnly,omitempty"`
 	UnfixableOnly       bool     `json:"unfixableOnly,omitempty"`
+	KEVOnly             bool     `json:"kevOnly,omitempty"`
+	MinEPSS             float64  `json:"minEpss,omitempty"`
 	ProdOnly            bool     `json:"prodOnly,omitempty"`
 	ExcludeOptional     bool     `json:"excludeOptional,omitempty"`
 	DirectOnly          bool     `json:"directOnly,omitempty"`
@@ -220,6 +226,7 @@ type ReportMetadata struct {
 	ScanTimestamp      string           `json:"scanTimestamp"`
 	TargetPath         string           `json:"targetPath"`
 	AdvisorySource     string           `json:"advisorySource"`
+	EnrichmentSources  []string         `json:"enrichmentSources,omitempty"`
 	EffectiveOptions   EffectiveOptions `json:"effectiveOptions"`
 	AssessedFiles      []InventoryFile  `json:"assessedFiles"`
 	WithdrawnFiltered  int              `json:"withdrawnFiltered"`
@@ -252,6 +259,7 @@ type Metrics struct {
 	OptionalFindings        int            `json:"optionalFindings"`
 	FixableFindings         int            `json:"fixableFindings"`
 	UnfixableFindings       int            `json:"unfixableFindings"`
+	KnownExploitedFindings  int            `json:"knownExploitedFindings"`
 }
 
 // FindingPackage identifies the vulnerable package version.
@@ -314,6 +322,17 @@ type RemediationCandidate struct {
 	AdvisoryID string `json:"advisoryId,omitempty"`
 }
 
+// ThreatIntel captures optional threat-intelligence enrichment (CISA KEV and FIRST EPSS).
+type ThreatIntel struct {
+	KnownExploited bool     `json:"knownExploited,omitempty"`
+	KEVDateAdded   string   `json:"kevDateAdded,omitempty"`
+	KEVDueDate     string   `json:"kevDueDate,omitempty"`
+	KEVRansomware  string   `json:"kevRansomwareUse,omitempty"`
+	EPSSScore      *float64 `json:"epssScore,omitempty"`
+	EPSSPercentile *float64 `json:"epssPercentile,omitempty"`
+	EPSSDate       string   `json:"epssDate,omitempty"`
+}
+
 // Finding represents a single deduplicated vulnerability finding for a package version.
 type Finding struct {
 	Package           FindingPackage           `json:"package"`
@@ -321,6 +340,7 @@ type Finding struct {
 	DependencyContext FindingDependencyContext `json:"dependencyContext"`
 	Advisory          FindingAdvisory          `json:"advisory"`
 	Severity          SeverityInfo             `json:"severity"`
+	ThreatIntel       *ThreatIntel             `json:"threatIntel,omitempty"`
 	Remediation       []RemediationCandidate   `json:"remediation"`
 	RecommendedFix    string                   `json:"recommendedFix,omitempty"`
 	IsFixable         bool                     `json:"isFixable"`

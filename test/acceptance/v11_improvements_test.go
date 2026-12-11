@@ -98,7 +98,7 @@ func TestAcceptance_V11_Filters_Grouping_Policy_And_Formats(t *testing.T) {
 
 	// 5. --format markdown --group-by package
 	codeM, outM, _ := runCLI(t, srv, nil, ts, "scan", root, "--format", "markdown", "--group-by", "package")
-	if codeM != 1 || !strings.Contains(outM, "# pkg-assess Vulnerability Report") || !strings.Contains(outM, "`>= 2.1.0`") {
+	if codeM != 1 || !strings.Contains(outM, "# vigil Vulnerability Report") || !strings.Contains(outM, "`>= 2.1.0`") {
 		t.Errorf("unexpected markdown output (exit=%d):\n%s", codeM, outM)
 	}
 

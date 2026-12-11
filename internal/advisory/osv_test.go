@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestOSVProvider_Chunking_Deduplication_Pagination_Withdrawn_Concurrency(t *testing.T) {

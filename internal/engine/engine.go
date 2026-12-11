@@ -4,9 +4,9 @@ import (
 	"sort"
 	"strings"
 
-	"pkg-assess/internal/advisory"
-	"pkg-assess/internal/glob"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/glob"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // PackageExclusionRule defines an --exclude-package matcher.
@@ -22,6 +22,8 @@ type FilterOptions struct {
 	MinSeverity     model.SeverityLevel   // minimum severity tier (empty = no minimum)
 	FixableOnly     bool
 	UnfixableOnly   bool
+	KEVOnly         bool
+	MinEPSS         float64
 	ProdOnly        bool
 	ExcludeOptional bool
 	DirectOnly      bool
@@ -152,6 +154,12 @@ func FilterFindings(findings []model.Finding, opts FilterOptions) []model.Findin
 		if opts.UnfixableOnly && f.IsFixable {
 			continue
 		}
+		if opts.KEVOnly && (f.ThreatIntel == nil || !f.ThreatIntel.KnownExploited) {
+			continue
+		}
+		if opts.MinEPSS > 0 && (f.ThreatIntel == nil || f.ThreatIntel.EPSSScore == nil || *f.ThreatIntel.EPSSScore < opts.MinEPSS) {
+			continue
+		}
 		if opts.ProdOnly && f.DependencyContext.IsDev != nil && *f.DependencyContext.IsDev {
 			continue
 		}
@@ -166,11 +174,22 @@ func FilterFindings(findings []model.Finding, opts FilterOptions) []model.Findin
 	return out
 }
 
-// SortFindings sorts findings deterministically according to sortMode ("cvss", "severity", or "package").
+// SortFindings sorts findings deterministically according to sortMode ("cvss", "severity", "package", or "epss").
 func SortFindings(findings []model.Finding, sortMode string) {
 	mode := strings.ToLower(strings.TrimSpace(sortMode))
 	sort.Slice(findings, func(i, j int) bool {
 		a, b := findings[i], findings[j]
+		if mode == "epss" {
+			ak := a.ThreatIntel != nil && a.ThreatIntel.KnownExploited
+			bk := b.ThreatIntel != nil && b.ThreatIntel.KnownExploited
+			if ak != bk {
+				return ak
+			}
+			ae, be := epssVal(a.ThreatIntel), epssVal(b.ThreatIntel)
+			if ae != be {
+				return ae > be
+			}
+		}
 		if mode == "package" {
 			if a.Package.Ecosystem != b.Package.Ecosystem {
 				return a.Package.Ecosystem < b.Package.Ecosystem
@@ -218,6 +237,13 @@ func rawScoreVal(p *float64) float64 {
 		return -1
 	}
 	return *p
+}
+
+func epssVal(ti *model.ThreatIntel) float64 {
+	if ti == nil || ti.EPSSScore == nil {
+		return -1
+	}
+	return *ti.EPSSScore
 }
 
 // ComputeMetrics computes all distinct metrics and severity/scope breakdowns for a set of findings.
@@ -293,6 +319,9 @@ func ComputeMetrics(findings []model.Finding, totalBeforeFilter int) model.Metri
 			m.FixableFindings++
 		} else {
 			m.UnfixableFindings++
+		}
+		if f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
+			m.KnownExploitedFindings++
 		}
 	}
 

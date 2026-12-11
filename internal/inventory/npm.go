@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // ErrUnsupportedNPMLockfile indicates lockfileVersion 1 or an unknown lockfile version.

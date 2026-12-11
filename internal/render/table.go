@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 var (
@@ -59,8 +59,11 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 	useColor := opts.UseColor
 
 	// 1. Executive Header
-	fmt.Fprintf(&b, "pkg-assess v%s  |  Target: %s\n", SanitizeTerminalText(report.Metadata.ToolVersion), SanitizeTerminalText(report.Metadata.TargetPath))
+	fmt.Fprintf(&b, "vigil v%s  |  Target: %s\n", SanitizeTerminalText(report.Metadata.ToolVersion), SanitizeTerminalText(report.Metadata.TargetPath))
 	fmt.Fprintf(&b, "Timestamp (UTC): %s  |  Advisory Source: %s\n", SanitizeTerminalText(report.Metadata.ScanTimestamp), SanitizeTerminalText(report.Metadata.AdvisorySource))
+	if len(report.Metadata.EnrichmentSources) > 0 {
+		fmt.Fprintf(&b, "Threat Intel Enrichment: %s\n", strings.Join(sanitizeSlice(report.Metadata.EnrichmentSources), ", "))
+	}
 	fmt.Fprintf(&b, "Assessment Status: %s  |  Policy Status: %s (fail-on: %s, fail-on-unknown: %t)\n",
 		colorStatus(string(report.AssessmentStatus), useColor),
 		colorStatus(string(report.PolicyStatus), useColor),
@@ -111,7 +114,7 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 		report.Metrics.BySeverity.Low,
 		report.Metrics.BySeverity.Unknown,
 	)
-	fmt.Fprintf(&b, "  By Scope:                  Prod %d | Dev-only %d | Direct %d | Transitive %d | Fixable %d | Unfixable %d\n",
+	scopeLine := fmt.Sprintf("  By Scope:                  Prod %d | Dev-only %d | Direct %d | Transitive %d | Fixable %d | Unfixable %d",
 		report.Metrics.ProdFindings,
 		report.Metrics.DevOnlyFindings,
 		report.Metrics.DirectFindings,
@@ -119,6 +122,10 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 		report.Metrics.FixableFindings,
 		report.Metrics.UnfixableFindings,
 	)
+	if len(report.Metadata.EnrichmentSources) > 0 || report.Metrics.KnownExploitedFindings > 0 {
+		scopeLine += fmt.Sprintf(" | CISA KEV %d", report.Metrics.KnownExploitedFindings)
+	}
+	b.WriteString(scopeLine + "\n")
 	b.WriteByte('\n')
 
 	// 3. Findings Section (placed BEFORE verbose coverage details so developers see risk immediately!)
@@ -264,6 +271,12 @@ func writePackageGroupTable(b *bytes.Buffer, groups []PackageGroup, useColor boo
 		if g.MaxRawScore != nil {
 			sevStr = fmt.Sprintf("%s (%.1f)", sevStr, *g.MaxRawScore)
 		}
+		if g.HasKEV {
+			sevStr += " [KEV]"
+		}
+		if g.MaxEPSS != nil {
+			sevStr += fmt.Sprintf(" E:%.0f%%", *g.MaxEPSS*100)
+		}
 		pkgLabel := SanitizeTerminalText(g.Name)
 		if g.LocalAlias != "" {
 			pkgLabel = fmt.Sprintf("%s (alias:%s)", pkgLabel, SanitizeTerminalText(g.LocalAlias))
@@ -319,6 +332,14 @@ func writeFindingTable(b *bytes.Buffer, findings []model.Finding, opts RenderOpt
 		sevStr := strings.ToUpper(string(f.Severity.Normalized))
 		if f.Severity.RawScore != nil {
 			sevStr = fmt.Sprintf("%s (%.1f)", sevStr, *f.Severity.RawScore)
+		}
+		if f.ThreatIntel != nil {
+			if f.ThreatIntel.KnownExploited {
+				sevStr += " [KEV]"
+			}
+			if f.ThreatIntel.EPSSScore != nil {
+				sevStr += fmt.Sprintf(" E:%.0f%%", *f.ThreatIntel.EPSSScore*100)
+			}
 		}
 		pkgLabel := SanitizeTerminalText(f.Package.Name)
 		if f.Package.LocalAlias != "" {

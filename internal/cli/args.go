@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // PackageExclusion is a validated --exclude-package specification.
@@ -19,12 +19,16 @@ type PackageExclusion struct {
 // Options represents parsed and validated CLI options for the scan command.
 type Options struct {
 	Target              string
-	Ecosystem           string // all | nuget | npm
-	Format              string // table | json | markdown | sarif | csv
+	Ecosystem           string   // all | nuget | npm
+	Sources             []string // osv | ghsa | local:<path>
+	Enrichments         []string // kev | epss
+	Format              string   // table | json | markdown | sarif | csv
 	Output              string
 	FailOn              string // low | medium | high | critical | none
 	FailOnUnknown       bool
 	FailOnFixableOnly   bool
+	FailOnKEV           bool
+	FailOnEPSS          float64
 	IgnoreDevInPolicy   bool
 	FailOnUnassessed    bool
 	MinCoverage         float64
@@ -34,6 +38,8 @@ type Options struct {
 	MinSeverity       model.SeverityLevel
 	FixableOnly       bool
 	UnfixableOnly     bool
+	KEVOnly           bool
+	MinEPSS           float64
 	ProdOnly          bool
 	ExcludeOptional   bool
 	DirectOnly        bool
@@ -53,8 +59,13 @@ type Options struct {
 	NoColor         bool
 	Verbose         bool
 
-	ShowHelp    bool
-	ShowVersion bool
+	Subcommand      string // "" (default TUI) | "scan" | "tui"
+	RunTUI          bool
+	NoTUI           bool
+	AutoRunTUI      bool
+	ExplicitCLIMode bool
+	ShowHelp        bool
+	ShowVersion     bool
 }
 
 // ParseArgs parses command-line arguments (excluding argv[0]).
@@ -62,6 +73,8 @@ func ParseArgs(args []string) (Options, error) {
 	opts := Options{
 		Target:            ".",
 		Ecosystem:         "all",
+		Sources:           []string{},
+		Enrichments:       []string{},
 		Format:            "table",
 		FailOn:            "high",
 		GroupBy:           "finding",
@@ -77,7 +90,9 @@ func ParseArgs(args []string) (Options, error) {
 	}
 
 	if len(args) == 0 {
-		return opts, errors.New("missing command; expected 'scan' (run 'pkg-assess --help' for usage)")
+		opts.RunTUI = true
+		opts.GroupBy = "package"
+		return opts, nil
 	}
 
 	if args[0] == "--help" || args[0] == "-h" {
@@ -89,11 +104,25 @@ func ParseArgs(args []string) (Options, error) {
 		return opts, nil
 	}
 
-	if args[0] != "scan" {
-		return opts, fmt.Errorf("unknown command %q; expected 'scan' (run 'pkg-assess --help' for usage)", args[0])
+	var rest []string
+	switch args[0] {
+	case "scan":
+		opts.Subcommand = "scan"
+		rest = args[1:]
+	case "tui":
+		opts.Subcommand = "tui"
+		opts.RunTUI = true
+		opts.GroupBy = "package"
+		rest = args[1:]
+	default:
+		// No explicit subcommand: default to interactive TUI with optional [target] and [options].
+		opts.Subcommand = ""
+		opts.RunTUI = true
+		opts.GroupBy = "package"
+		rest = args
 	}
 
-	rest := args[1:]
+	explicitTUI := false
 	targetSet := false
 	endOfFlags := false
 
@@ -147,6 +176,26 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, fmt.Errorf("invalid --ecosystem %q; expected one of: all, nuget, npm", v)
 				}
 				opts.Ecosystem = v
+			case "--source":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				parsed, err := parseSources(v)
+				if err != nil {
+					return opts, err
+				}
+				opts.Sources = append(opts.Sources, parsed...)
+			case "--enrich":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				parsed, err := parseEnrichments(v)
+				if err != nil {
+					return opts, err
+				}
+				opts.Enrichments = mergeUniqueStrings(opts.Enrichments, parsed)
 			case "--format":
 				v, err := nextVal()
 				if err != nil {
@@ -159,6 +208,7 @@ func ParseArgs(args []string) (Options, error) {
 						v = "markdown"
 					}
 					opts.Format = v
+					opts.ExplicitCLIMode = true
 				default:
 					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, sarif, csv", v)
 				}
@@ -171,6 +221,7 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, errors.New("--output path cannot be empty")
 				}
 				opts.Output = v
+				opts.ExplicitCLIMode = true
 			case "--fail-on":
 				v, err := nextVal()
 				if err != nil {
@@ -193,6 +244,21 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.FailOnFixableOnly = true
+			case "--fail-on-kev":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.FailOnKEV = true
+			case "--fail-on-epss":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				sc, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				if err != nil || sc < 0 || sc > 1 {
+					return opts, fmt.Errorf("invalid --fail-on-epss %q; expected a probability between 0.0 and 1.0", v)
+				}
+				opts.FailOnEPSS = sc
 			case "--ignore-dev-in-policy":
 				if err := rejectVal(); err != nil {
 					return opts, err
@@ -248,6 +314,21 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.UnfixableOnly = true
+			case "--kev-only":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.KEVOnly = true
+			case "--min-epss":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				sc, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				if err != nil || sc < 0 || sc > 1 {
+					return opts, fmt.Errorf("invalid --min-epss %q; expected a probability between 0.0 and 1.0", v)
+				}
+				opts.MinEPSS = sc
 			case "--prod-only", "--exclude-dev":
 				if err := rejectVal(); err != nil {
 					return opts, err
@@ -293,14 +374,15 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, fmt.Errorf("invalid --view %q; expected one of: summary, compact, detailed", v)
 				}
 				opts.View = v
+				opts.ExplicitCLIMode = true
 			case "--sort":
 				v, err := nextVal()
 				if err != nil {
 					return opts, err
 				}
 				v = strings.ToLower(strings.TrimSpace(v))
-				if v != "cvss" && v != "severity" && v != "package" && v != "count" {
-					return opts, fmt.Errorf("invalid --sort %q; expected one of: cvss, severity, package, count", v)
+				if v != "cvss" && v != "severity" && v != "package" && v != "count" && v != "epss" {
+					return opts, fmt.Errorf("invalid --sort %q; expected one of: cvss, severity, package, count, epss", v)
 				}
 				opts.Sort = v
 			case "--limit":
@@ -313,6 +395,7 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, fmt.Errorf("invalid --limit %q; expected a non-negative integer", v)
 				}
 				opts.Limit = n
+				opts.ExplicitCLIMode = true
 			case "--show-coverage":
 				v, err := nextVal()
 				if err != nil {
@@ -323,6 +406,7 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, fmt.Errorf("invalid --show-coverage %q; expected one of: summary, gaps, all", v)
 				}
 				opts.ShowCoverage = v
+				opts.ExplicitCLIMode = true
 			case "--max-width":
 				v, err := nextVal()
 				if err != nil {
@@ -367,6 +451,20 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, fmt.Errorf("invalid --timeout %q; expected a positive integer number of seconds", v)
 				}
 				opts.TimeoutSeconds = n
+			case "--tui":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				explicitTUI = true
+				opts.RunTUI = true
+				opts.AutoRunTUI = true
+			case "--no-tui":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.NoTUI = true
+				opts.RunTUI = false
+				opts.AutoRunTUI = false
 			case "--no-color":
 				if err := rejectVal(); err != nil {
 					return opts, err
@@ -378,7 +476,7 @@ func ParseArgs(args []string) (Options, error) {
 				}
 				opts.Verbose = true
 			default:
-				return opts, fmt.Errorf("unknown flag %q (run 'pkg-assess --help' for usage)", name)
+				return opts, fmt.Errorf("unknown flag %q (run 'vigil --help' for usage)", name)
 			}
 			continue
 		}
@@ -394,8 +492,27 @@ func ParseArgs(args []string) (Options, error) {
 		targetSet = true
 	}
 
+	if len(opts.Sources) == 0 {
+		opts.Sources = []string{"osv"}
+	} else {
+		opts.Sources = mergeUniqueStrings(nil, opts.Sources)
+	}
+	// Auto-enable KEV / EPSS enrichment when KEV/EPSS filter, sort, or policy flags are explicitly used.
+	if opts.KEVOnly || opts.FailOnKEV {
+		opts.Enrichments = mergeUniqueStrings(opts.Enrichments, []string{"kev"})
+	}
+	if opts.MinEPSS > 0 || opts.FailOnEPSS > 0 || opts.Sort == "epss" {
+		opts.Enrichments = mergeUniqueStrings(opts.Enrichments, []string{"epss"})
+	}
 	if opts.FixableOnly && opts.UnfixableOnly {
 		return opts, errors.New("--fixable-only and --unfixable-only cannot be used together")
+	}
+	if explicitTUI && opts.NoTUI {
+		return opts, errors.New("--tui and --no-tui cannot be used together")
+	}
+	// If user ran without a subcommand but explicitly requested a CLI output format/file, run non-interactively.
+	if opts.Subcommand == "" && !explicitTUI && opts.ExplicitCLIMode {
+		opts.RunTUI = false
 	}
 
 	return opts, nil
@@ -406,6 +523,78 @@ func splitFlag(arg string) (name, val string, hasEq bool) {
 		return arg[:idx], arg[idx+1:], true
 	}
 	return arg, "", false
+}
+
+func parseSources(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, p := range parts {
+		t := strings.TrimSpace(p)
+		if t == "" {
+			continue
+		}
+		lower := strings.ToLower(t)
+		switch {
+		case lower == "osv":
+			out = append(out, "osv")
+		case lower == "ghsa":
+			out = append(out, "ghsa")
+		case strings.HasPrefix(lower, "local:"):
+			path := strings.TrimSpace(t[len("local:"):])
+			if path == "" {
+				return nil, fmt.Errorf("invalid --source %q; expected local:<file-or-dir-path>", t)
+			}
+			out = append(out, "local:"+path)
+		default:
+			return nil, fmt.Errorf("invalid --source %q; expected one of: osv, ghsa, local:<path>", t)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("--source requires at least one advisory source (osv, ghsa, local:<path>)")
+	}
+	return out, nil
+}
+
+func parseEnrichments(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, p := range parts {
+		v := strings.ToLower(strings.TrimSpace(p))
+		if v == "" {
+			continue
+		}
+		switch v {
+		case "none":
+			return []string{}, nil
+		case "kev":
+			out = append(out, "kev")
+		case "epss":
+			out = append(out, "epss")
+		case "all":
+			out = append(out, "kev", "epss")
+		default:
+			return nil, fmt.Errorf("invalid --enrich %q; expected comma-separated list of: none, kev, epss, all", v)
+		}
+	}
+	return out, nil
+}
+
+func mergeUniqueStrings(base, extra []string) []string {
+	seen := make(map[string]bool, len(base)+len(extra))
+	out := make([]string, 0, len(base)+len(extra))
+	for _, s := range base {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range extra {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func parseSeverityList(raw string) ([]model.SeverityLevel, error) {
@@ -497,13 +686,22 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 	exAdvs := make([]string, len(o.ExcludeAdvisories))
 	copy(exAdvs, o.ExcludeAdvisories)
 
+	sources := make([]string, len(o.Sources))
+	copy(sources, o.Sources)
+	enrichments := make([]string, len(o.Enrichments))
+	copy(enrichments, o.Enrichments)
+
 	return model.EffectiveOptions{
 		Ecosystem:           o.Ecosystem,
+		Sources:             sources,
+		Enrichments:         enrichments,
 		Format:              o.Format,
 		Output:              o.Output,
 		FailOn:              o.FailOn,
 		FailOnUnknown:       o.FailOnUnknown,
 		FailOnFixableOnly:   o.FailOnFixableOnly,
+		FailOnKEV:           o.FailOnKEV,
+		FailOnEPSS:          o.FailOnEPSS,
 		IgnoreDevInPolicy:   o.IgnoreDevInPolicy,
 		FailOnUnassessed:    o.FailOnUnassessed,
 		MinCoverage:         o.MinCoverage,
@@ -512,6 +710,8 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		MinSeverity:         string(o.MinSeverity),
 		FixableOnly:         o.FixableOnly,
 		UnfixableOnly:       o.UnfixableOnly,
+		KEVOnly:             o.KEVOnly,
+		MinEPSS:             o.MinEPSS,
 		ProdOnly:            o.ProdOnly,
 		ExcludeOptional:     o.ExcludeOptional,
 		DirectOnly:          o.DirectOnly,

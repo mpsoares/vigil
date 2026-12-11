@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestRender_PackageGrouping_CollapsedCoverage_Markdown_SARIF_CSV(t *testing.T) {
@@ -66,7 +66,7 @@ func TestRender_PackageGrouping_CollapsedCoverage_Markdown_SARIF_CSV(t *testing.
 
 	// 2. Markdown output
 	md := string(FormatMarkdown(rep, RenderOptions{GroupBy: "package"}))
-	if !strings.Contains(md, "# pkg-assess Vulnerability Report") || !strings.Contains(md, "`>= 4.17.22`") || !strings.Contains(md, "<details>") {
+	if !strings.Contains(md, "# vigil Vulnerability Report") || !strings.Contains(md, "`>= 4.17.22`") || !strings.Contains(md, "<details>") {
 		t.Errorf("unexpected markdown output:\n%s", md)
 	}
 

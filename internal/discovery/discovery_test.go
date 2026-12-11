@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestDiscoverAndParse_MixedRepo_Exclusions_And_FaultIsolation(t *testing.T) {

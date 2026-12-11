@@ -1,4 +1,4 @@
-# pkg-assess (V1) Implementation Tracker
+# vigil (V1) Implementation Tracker
 
 - [x] **Phase 1 — Project Scaffold & CLI Contract**: Argument parsing, stream separation (stdout/stderr), exit code framework, and `--help`/`--version`.
 - [x] **Phase 2 — Discovery & Inventory Parsers**: Directory traversal, `--exclude-path`, NuGet (`project.assets.json`, `packages.lock.json`, CPM awareness), npm (`package-lock.json` v2/v3, `npm-shrinkwrap.json`), SHA-256 hashing, and normalized internal model.

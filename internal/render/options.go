@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"pkg-assess/internal/engine"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/engine"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // RenderOptions controls grouping, density, width, and coverage display for human-readable renderers.
@@ -46,6 +46,8 @@ type PackageGroup struct {
 	Counts          model.SeverityCounts
 	AdvisoryCount   int
 	FixableCount    int
+	HasKEV          bool
+	MaxEPSS         *float64
 	TargetFix       string
 	AdvisoryIDs     []string
 	Projects        []string
@@ -140,6 +142,15 @@ func GroupFindingsByPackage(findings []model.Finding, sortMode string) []Package
 				}
 			}
 		}
+		if f.ThreatIntel != nil {
+			if f.ThreatIntel.KnownExploited {
+				g.HasKEV = true
+			}
+			if f.ThreatIntel.EPSSScore != nil && (g.MaxEPSS == nil || *f.ThreatIntel.EPSSScore > *g.MaxEPSS) {
+				sc := *f.ThreatIntel.EPSSScore
+				g.MaxEPSS = &sc
+			}
+		}
 
 		for _, loc := range f.Locations {
 			projSets[k][loc.ProjectPath] = true
@@ -162,6 +173,14 @@ func GroupFindingsByPackage(findings []model.Finding, sortMode string) []Package
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		switch mode {
+		case "epss":
+			if a.HasKEV != b.HasKEV {
+				return a.HasKEV
+			}
+			ae, be := scoreOrNeg(a.MaxEPSS), scoreOrNeg(b.MaxEPSS)
+			if ae != be {
+				return ae > be
+			}
 		case "count":
 			if a.AdvisoryCount != b.AdvisoryCount {
 				return a.AdvisoryCount > b.AdvisoryCount

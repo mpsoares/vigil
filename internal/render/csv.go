@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // FormatCSV renders findings as deterministic RFC 4180 CSV for spreadsheet/BI triage.
@@ -29,6 +29,9 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 		"aliases",
 		"recommended_fix",
 		"is_fixable",
+		"known_exploited",
+		"epss_score",
+		"epss_percentile",
 		"locations",
 		"summary",
 	}
@@ -53,6 +56,18 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 		for _, l := range f.Locations {
 			locs = append(locs, fmt.Sprintf("%s [%s]", l.ProjectPath, l.Context))
 		}
+		kevStr := "false"
+		epssStr := ""
+		epssPctStr := ""
+		if f.ThreatIntel != nil {
+			kevStr = strconv.FormatBool(f.ThreatIntel.KnownExploited)
+			if f.ThreatIntel.EPSSScore != nil {
+				epssStr = fmt.Sprintf("%.5f", *f.ThreatIntel.EPSSScore)
+			}
+			if f.ThreatIntel.EPSSPercentile != nil {
+				epssPctStr = fmt.Sprintf("%.5f", *f.ThreatIntel.EPSSPercentile)
+			}
+		}
 		row := []string{
 			string(f.Severity.Normalized),
 			scoreStr,
@@ -67,6 +82,9 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 			strings.Join(f.Advisory.Aliases, ";"),
 			f.RecommendedFix,
 			strconv.FormatBool(f.IsFixable),
+			kevStr,
+			epssStr,
+			epssPctStr,
 			strings.Join(locs, "; "),
 			SanitizeTerminalText(f.Advisory.Summary),
 		}

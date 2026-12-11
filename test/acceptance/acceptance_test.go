@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"pkg-assess/internal/advisory"
-	"pkg-assess/internal/cli"
-	"pkg-assess/internal/model"
-	"pkg-assess/internal/restore"
+	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/cli"
+	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/restore"
 )
 
 type mockOSVSpec struct {

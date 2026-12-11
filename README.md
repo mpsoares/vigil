@@ -1,12 +1,15 @@
-# pkg-assess (v1.1)
+# vigil
 
-`pkg-assess` is a cross-platform CLI tool (Windows and Linux) that inspects local NuGet and npm dependency inventories, queries public vulnerability advisories from [OSV](https://api.osv.dev/v1), and produces deterministic `table`, `json`, `markdown`, `sarif`, and `csv` results for developers and CI pipelines.
+[![CI](https://github.com/mpsoares/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/mpsoares/vigil/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+`vigil` is a cross-platform CLI & interactive TUI tool (Windows and Linux) that inspects local NuGet and npm dependency inventories, queries one or more vulnerability advisory sources ([OSV](https://api.osv.dev/v1), [GitHub Advisory Database](https://api.github.com/advisories), or offline/custom local OSV JSON feeds), optionally enriches matched CVEs with **CISA KEV** and **FIRST EPSS** threat intelligence, and produces deterministic `table`, `json`, `markdown`, `sarif`, and `csv` results for developers and CI pipelines.
 
 ## Assessment Boundary
 
 - A finding means an exact resolved package version matches a published advisory in OSV. It does **not** evaluate code reachability, exploitability, or upgrade compatibility.
 - Clean results ("No known vulnerabilities found") are always qualified by scanned scope, advisory source, and UTC assessment timestamp.
-- By default, `pkg-assess` performs **zero repository execution** and mutates **zero files** inside the scanned directory.
+- By default, `vigil` performs **zero repository execution** and mutates **zero files** inside the scanned directory.
 
 ## Supported Inputs
 
@@ -21,35 +24,70 @@ Requires Go 1.24+.
 
 ```powershell
 # Windows
-go build -o pkg-assess.exe ./cmd/pkg-assess
+go build -o vigil.exe ./cmd/vigil
 
 # Linux (cross-compile)
-$env:GOOS="linux"; $env:GOARCH="amd64"; go build -o pkg-assess ./cmd/pkg-assess
+$env:GOOS="linux"; $env:GOARCH="amd64"; go build -o vigil ./cmd/vigil
 ```
 
 ## Usage
 
 ```text
-pkg-assess scan [target] [options]
-pkg-assess --help | --version
+vigil [target] [options]          # Launch interactive TUI (default)
+vigil scan [target] [options]     # Scan (TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+vigil --help | --version
 ```
 
 Default `[target]` is `.` (current working directory). `[target]` may be a directory path or a single supported project/manifest file (`*.csproj` or `package.json`).
+
+### Interactive TUI Mode (Default)
+
+Running `vigil` with no subcommand (or `vigil <target>`) launches the interactive terminal UI by default. Running `vigil scan <target>` in an interactive terminal automatically scans and opens the TUI Results Explorer; pass `--no-tui`, `--format <...>`, or `--output <...>` (or pipe stdout in CI) for standard non-interactive CLI output:
+
+```powershell
+# Launch interactive configuration TUI (defaults to current directory)
+.\vigil.exe
+
+# Launch interactive configuration TUI pre-populated with a target repo
+.\vigil.exe C:\git\my-repo
+
+# Immediately scan and open interactive results explorer
+.\vigil.exe scan C:\git\my-repo
+
+# Force plain non-interactive CLI output in a terminal
+.\vigil.exe scan C:\git\my-repo --no-tui
+```
+
+Key TUI controls inside the Results Explorer:
+- `1`–`5`: Instant severity filter (`1`=ALL, `2`=LOW+, `3`=MED+, `4`=HIGH+, `5`=CRITICAL)
+- `f` / `u` / `p` / `d`: Toggle Fixable-Only, Unfixable-Only, Prod-Only (exclude dev), Direct-Only
+- `g` / `o`: Cycle Group By (`package` / `finding` / `project`) and Sort (`cvss` / `count` / `package`)
+- `/`: Live search across package names, versions, GHSA/CVE IDs, summaries, and paths
+- `Enter`: Inspect full CVSS vector, aliases, affected locations, and upgrade candidates
+- `v`: Switch between Findings and Coverage tabs (browse all assessed/unassessed projects)
+- `e`: Export the current filtered report to `json`, `markdown`, `sarif`, `csv`, or `table`
+- `c` / `r`: Edit scan configuration / re-run scan (`?` for full keybindings, `q` to quit)
 
 ### Common Examples
 
 ```powershell
 # Actionable package-upgrade table for HIGH/CRITICAL production fixable vulnerabilities
-.\pkg-assess.exe scan C:\git\my-repo --group-by package --min-severity high --prod-only --fixable-only
+.\vigil.exe scan C:\git\my-repo --group-by package --min-severity high --prod-only --fixable-only
 
 # Quick executive summary with top 10 hotspots
-.\pkg-assess.exe scan C:\git\my-repo --view summary
+.\vigil.exe scan C:\git\my-repo --view summary
 
 # CI gate: emit SARIF 2.1.0 for GitHub / Azure DevOps, ignore dev-only vulns in policy
-.\pkg-assess.exe scan . --format sarif --output scan.sarif --fail-on high --ignore-dev-in-policy --fail-on-fixable-only
+.\vigil.exe scan . --format sarif --output scan.sarif --fail-on high --ignore-dev-in-policy --fail-on-fixable-only
 
-# PR-ready Markdown report grouped by package
-.\pkg-assess.exe scan . --format markdown --group-by package --min-severity high --output report.md
+# Enrich with CISA KEV + FIRST EPSS and fail CI on actively exploited CVEs
+.\vigil.exe scan . --no-tui --enrich all --fail-on-kev --sort epss
+
+# Offline / custom internal advisory feed (zero network calls)
+.\vigil.exe scan . --no-tui --source local:./advisories/ --format json
+
+# Combine OSV + GitHub Advisory Database (optional GITHUB_TOKEN env var for higher rate limits)
+.\vigil.exe scan . --no-tui --source osv,ghsa --enrich kev,epss
 ```
 
 ### Options
@@ -58,6 +96,8 @@ Default `[target]` is `.` (current working directory). `[target]` may be a direc
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--ecosystem <all\|nuget\|npm>` | `all` | Ecosystems to scan |
+| `--source <list>` | `osv` | Advisory sources (`osv`, `ghsa`, `local:<path>`) — comma-separated or repeatable |
+| `--enrich <list>` | `none` | Threat-intelligence enrichment (`none`, `kev`, `epss`, `all`) |
 | `--exclude-path <glob>` | _(none)_ | Repeatable path exclusion glob (recorded in coverage summary) |
 | `--exclude-package <ecosystem:pattern>` | _(none)_ | Repeatable package exclusion (omitted from OSV queries, retained in coverage summary) |
 | `--exclude-advisory <id>` | _(none)_ | Repeatable advisory ID/alias exclusion (`GHSA-...`, `CVE-...`) |
@@ -71,6 +111,8 @@ Default `[target]` is `.` (current working directory). `[target]` may be a direc
 | `--min-severity <level>` | _(none)_ | Minimum severity to display (`low\|medium\|high\|critical`) |
 | `--fixable-only` | `false` | Show only findings with a published fixed upgrade version `> resolvedVersion` |
 | `--unfixable-only` | `false` | Show only findings with no published fixed upgrade version |
+| `--kev-only` | `false` | Show only CISA KEV known-exploited findings (auto-enables `--enrich kev`) |
+| `--min-epss <0.0-1.0>` | `0` | Show only findings with FIRST EPSS score ≥ threshold (auto-enables `--enrich epss`) |
 | `--prod-only`, `--exclude-dev` | `false` | Exclude dev-only dependencies from reported findings |
 | `--exclude-optional` | `false` | Exclude optional-only dependencies from reported findings |
 | `--direct-only` | `false` | Show only direct dependencies |
@@ -95,6 +137,8 @@ Default `[target]` is `.` (current working directory). `[target]` may be a direc
 | `--fail-on <low\|medium\|high\|critical\|none>` | `high` | Fail policy at or above normalized severity threshold |
 | `--fail-on-unknown` | `false` | Treat `unknown` severity findings as policy failures |
 | `--fail-on-fixable-only` | `false` | Only fail policy on findings that have a published fixed upgrade version |
+| `--fail-on-kev` | `false` | Fail policy if any finding is on the CISA KEV catalog (auto-enables `--enrich kev`) |
+| `--fail-on-epss <0.0-1.0>` | `0` | Fail policy if any finding has FIRST EPSS score ≥ threshold (auto-enables `--enrich epss`) |
 | `--ignore-dev-in-policy` | `false` | Ignore dev-only findings when evaluating policy failure |
 | `--fail-on-unassessed` | `false` | Fail policy if any discovered project is unassessed |
 | `--min-coverage <percent>` | `0` | Fail policy if assessed coverage % is below threshold (`0`–`100`) |
@@ -112,10 +156,14 @@ Operational errors (`2`) always take precedence over policy failures (`1`).
 
 ## Privacy & Network Behavior
 
-`pkg-assess` queries the public OSV API (`https://api.osv.dev/v1`) sending **only** deduplicated `(ecosystem, normalized package name, exact resolved version)` coordinates. Source files, `.csproj` contents, `package.json` scripts, and NuGet/npm authentication tokens are never uploaded, and embedded credentials are stripped from logged URLs and error strings.
+`vigil` queries the public OSV API (`https://api.osv.dev/v1`) sending **only** deduplicated `(ecosystem, normalized package name, exact resolved version)` coordinates. Source files, `.csproj` contents, `package.json` scripts, and NuGet/npm authentication tokens are never uploaded, and embedded credentials are stripped from logged URLs and error strings.
 
 ## Output Schema & Testing
 
 - Versioned JSON Schema: [schemas/report.v1.schema.json](schemas/report.v1.schema.json)
 - Run offline unit & acceptance tests: `go test -v ./...`
 - Run opt-in live OSV smoke test: `go test -tags=live_osv -v ./internal/advisory -run TestOSVProvider_LiveSmoke`
+
+## License
+
+Released under the [MIT License](LICENSE). Third-party dependency licenses are cataloged in [LICENSES.md](LICENSES.md).

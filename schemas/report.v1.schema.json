@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pkg-assess.local/schemas/report.v1.schema.json",
-  "title": "pkg-assess V1 Assessment Report",
+  "$id": "https://github.com/mpsoares/vigil/schemas/report.v1.schema.json",
+  "title": "vigil V1 Assessment Report",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -29,11 +29,12 @@
         "assessmentBoundary"
       ],
       "properties": {
-        "schemaVersion": { "type": "string", "const": "1.1.0" },
+        "schemaVersion": { "type": "string", "const": "1.2.0" },
         "toolVersion": { "type": "string" },
         "scanTimestamp": { "type": "string", "format": "date-time" },
         "targetPath": { "type": "string" },
         "advisorySource": { "type": "string" },
+        "enrichmentSources": { "type": "array", "items": { "type": "string" } },
         "effectiveOptions": {
           "type": "object",
           "required": [
@@ -128,7 +129,8 @@
         "devOnlyFindings": { "type": "integer", "minimum": 0 },
         "optionalFindings": { "type": "integer", "minimum": 0 },
         "fixableFindings": { "type": "integer", "minimum": 0 },
-        "unfixableFindings": { "type": "integer", "minimum": 0 }
+        "unfixableFindings": { "type": "integer", "minimum": 0 },
+        "knownExploitedFindings": { "type": "integer", "minimum": 0 }
       }
     },
     "coverage": {
@@ -276,6 +278,18 @@
               "rawScore": { "type": "number" },
               "vector": { "type": "string" },
               "source": { "type": "string" }
+            }
+          },
+          "threatIntel": {
+            "type": "object",
+            "properties": {
+              "knownExploited": { "type": "boolean" },
+              "kevDateAdded": { "type": "string" },
+              "kevDueDate": { "type": "string" },
+              "kevRansomwareUse": { "type": "string" },
+              "epssScore": { "type": "number", "minimum": 0, "maximum": 1 },
+              "epssPercentile": { "type": "number", "minimum": 0, "maximum": 1 },
+              "epssDate": { "type": "string" }
             }
           },
           "remediation": {

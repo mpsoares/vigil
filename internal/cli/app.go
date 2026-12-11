@@ -5,15 +5,16 @@ import (
 	"fmt"
 	"io"
 
-	"pkg-assess/internal/model"
-	"pkg-assess/internal/version"
+	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/version"
 )
 
-const helpText = `pkg-assess - Local NuGet and npm dependency vulnerability assessment CLI
+const helpText = `vigil - Local NuGet and npm dependency vulnerability assessment CLI
 
 Usage:
-  pkg-assess scan [target] [options]
-  pkg-assess --help | --version
+  vigil [target] [options]          Launch interactive TUI (default)
+  vigil scan [target] [options]     Run scan (opens TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+  vigil --help | --version
 
 Arguments:
   [target]                               Local directory path or single supported project/manifest file
@@ -21,6 +22,8 @@ Arguments:
 
 Scope & Discovery Options:
   --ecosystem <all|nuget|npm>            Ecosystems to scan (default: all)
+  --source <list>                        Advisory sources: osv, ghsa, local:<path> (default: osv)
+  --enrich <list>                        Threat-intel enrichment: none, kev, epss, all (default: none)
   --exclude-path <glob>                  Repeatable path exclusion glob pattern
   --exclude-package <ecosystem:pattern>  Repeatable package exclusion (e.g., npm:lodash, nuget:Foo.*)
   --exclude-advisory <id>                Repeatable advisory ID/alias exclusion (e.g., GHSA-..., CVE-...)
@@ -32,6 +35,8 @@ Filtering Options (Report Triage):
   --min-severity <level>                 Minimum severity to display (low|medium|high|critical)
   --fixable-only                         Include only findings with a published fixed upgrade version
   --unfixable-only                       Include only findings with no published fixed upgrade version
+  --kev-only                             Include only CISA KEV known-exploited findings (auto-enables --enrich kev)
+  --min-epss <0.0-1.0>                   Minimum FIRST EPSS score to display (auto-enables --enrich epss)
   --prod-only, --exclude-dev             Exclude dev-only dependencies from reported findings
   --exclude-optional                     Exclude optional-only dependencies from reported findings
   --direct-only                          Include only direct dependencies
@@ -42,11 +47,14 @@ Output & Presentation Options:
   --output <path>                        Write formatted output atomically to <path>
   --group-by <finding|package|project>   Group table/markdown rows by finding, package, or project (default: finding)
   --view <summary|compact|detailed>      Table detail density (default: compact)
-  --sort <cvss|severity|package|count>   Sort order (default: cvss)
+  --sort <cvss|severity|package|count|epss>
+                                         Sort order (default: cvss)
   --limit <n>                            Limit number of displayed rows/groups (0 = unlimited)
   --show-coverage <summary|gaps|all>     Coverage listing verbosity in table output (default: summary)
   --max-width <cols>                     Maximum terminal width hint for table truncation (default: 140, 0 = unlimited)
   --no-color                             Disable ANSI colors in table output
+  --tui                                  Force interactive TUI mode (auto-runs scan and opens explorer)
+  --no-tui                               Disable interactive TUI and emit standard CLI output
   --verbose                              Emit diagnostic logs to stderr
 
 Policy & CI Gate Options:
@@ -54,6 +62,8 @@ Policy & CI Gate Options:
                                          Fail policy at or above severity threshold (default: high)
   --fail-on-unknown                      Treat unknown severity findings as policy failures
   --fail-on-fixable-only                 Only fail policy on findings with a published fixed version
+  --fail-on-kev                          Fail policy if any finding is in the CISA KEV catalog
+  --fail-on-epss <0.0-1.0>               Fail policy if any finding has EPSS score >= threshold
   --ignore-dev-in-policy                 Ignore dev-only findings when evaluating policy failure
   --fail-on-unassessed                   Fail policy if any discovered project is unassessed
   --min-coverage <percent>               Fail policy if assessed coverage % is below threshold (0-100)
@@ -69,7 +79,7 @@ Exit Codes:
   2  Operational error (partial/failed scan, invalid arguments, no assessable projects, or write error)
 
 Privacy & Network Notice:
-  pkg-assess queries the public OSV API (https://api.osv.dev/v1) using only normalized package
+  vigil queries the public OSV API (https://api.osv.dev/v1) using only normalized package
   ecosystems, names, and exact resolved versions. Source code, .csproj files, package.json scripts,
   and NuGet/npm authentication tokens are never uploaded.
 `
@@ -82,6 +92,7 @@ type App struct {
 	Stdout      io.Writer
 	Stderr      io.Writer
 	ScanHandler ScanHandler
+	TUIHandler  ScanHandler
 }
 
 // Run executes the CLI with the given arguments and returns the process exit code.
@@ -98,8 +109,26 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	}
 
 	if opts.ShowVersion {
-		fmt.Fprintf(a.Stdout, "pkg-assess %s\n", version.Version)
+		fmt.Fprintf(a.Stdout, "vigil %s\n", version.Version)
 		return model.ExitOK
+	}
+
+	// In an interactive terminal, 'vigil scan [target]' also opens the TUI explorer by default
+	// unless the user passed --no-tui or explicit CLI output flags (--format, --output, --view, etc.).
+	if !opts.RunTUI && !opts.NoTUI && !opts.ExplicitCLIMode && opts.Subcommand == "scan" && a.TUIHandler != nil && isTerminalWriter(a.Stdout) {
+		opts.RunTUI = true
+		opts.AutoRunTUI = true
+		if opts.GroupBy == "" || opts.GroupBy == "finding" {
+			opts.GroupBy = "package"
+		}
+	}
+
+	if opts.RunTUI {
+		if a.TUIHandler == nil {
+			fmt.Fprintln(a.Stderr, "error: interactive TUI handler is not configured")
+			return model.ExitOperationalError
+		}
+		return a.TUIHandler(ctx, opts, a.Stdout, a.Stderr)
 	}
 
 	if a.ScanHandler == nil {

@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // FormatMarkdown renders an AssessmentReport as PR-friendly GitHub/Azure DevOps Markdown.
 func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 	var b bytes.Buffer
 
-	fmt.Fprintf(&b, "# pkg-assess Vulnerability Report\n\n")
+	fmt.Fprintf(&b, "# vigil Vulnerability Report\n\n")
 	fmt.Fprintf(&b, "- **Target:** `%s`\n", mdEscape(report.Metadata.TargetPath))
 	fmt.Fprintf(&b, "- **Timestamp (UTC):** `%s`\n", mdEscape(report.Metadata.ScanTimestamp))
 	fmt.Fprintf(&b, "- **Advisory Source:** %s\n", mdEscape(report.Metadata.AdvisorySource))
+	if len(report.Metadata.EnrichmentSources) > 0 {
+		fmt.Fprintf(&b, "- **Threat Intel Enrichment:** %s\n", mdEscape(strings.Join(report.Metadata.EnrichmentSources, ", ")))
+	}
 	fmt.Fprintf(&b, "- **Assessment Status:** `%s` | **Policy Status:** `%s` (`--fail-on %s`)\n",
 		report.AssessmentStatus, report.PolicyStatus, mdEscape(report.Metadata.EffectiveOptions.FailOn))
 
@@ -73,6 +76,12 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 			if g.MaxRawScore != nil {
 				sev = fmt.Sprintf("%s (%.1f)", sev, *g.MaxRawScore)
 			}
+			if g.HasKEV {
+				sev += " `KEV`"
+			}
+			if g.MaxEPSS != nil {
+				sev += fmt.Sprintf(" (EPSS %.1f%%)", *g.MaxEPSS*100)
+			}
 			fix := "none listed"
 			if g.TargetFix != "" {
 				fix = "`>= " + mdEscape(g.TargetFix) + "`"
@@ -94,6 +103,14 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 			sev := strings.ToUpper(string(f.Severity.Normalized))
 			if f.Severity.RawScore != nil {
 				sev = fmt.Sprintf("%s (%.1f)", sev, *f.Severity.RawScore)
+			}
+			if f.ThreatIntel != nil {
+				if f.ThreatIntel.KnownExploited {
+					sev += " `KEV`"
+				}
+				if f.ThreatIntel.EPSSScore != nil {
+					sev += fmt.Sprintf(" (EPSS %.1f%%)", *f.ThreatIntel.EPSSScore*100)
+				}
 			}
 			fix := "none listed"
 			if f.RecommendedFix != "" {

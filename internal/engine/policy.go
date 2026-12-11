@@ -3,7 +3,7 @@ package engine
 import (
 	"strings"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // PolicyOptions configures CI failure thresholds and coverage gates.
@@ -11,6 +11,8 @@ type PolicyOptions struct {
 	FailOn            string
 	FailOnUnknown     bool
 	FailOnFixableOnly bool
+	FailOnKEV         bool
+	FailOnEPSS        float64 // 0..1; 0 disables EPSS policy gate
 	IgnoreDevInPolicy bool
 	FailOnUnassessed  bool
 	MinCoverage       float64 // 0..100; 0 disables coverage threshold
@@ -61,6 +63,12 @@ func EvaluatePolicyWithOptions(assessmentStatus model.AssessmentStatus, findings
 		}
 		if opts.IgnoreDevInPolicy && f.DependencyContext.IsDev != nil && *f.DependencyContext.IsDev {
 			continue
+		}
+		if opts.FailOnKEV && f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
+			return model.PolicyFail
+		}
+		if opts.FailOnEPSS > 0 && f.ThreatIntel != nil && f.ThreatIntel.EPSSScore != nil && *f.ThreatIntel.EPSSScore >= opts.FailOnEPSS {
+			return model.PolicyFail
 		}
 		if f.Severity.Normalized == model.SeverityUnknown {
 			if opts.FailOnUnknown {

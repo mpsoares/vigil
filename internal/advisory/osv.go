@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 const (
@@ -516,7 +516,7 @@ func (p *OSVProvider) doJSONRequest(ctx context.Context, method, endpoint string
 			req.Header.Set("Content-Type", "application/json")
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", "pkg-assess/1.0")
+		req.Header.Set("User-Agent", "github.com/mpsoares/vigil/1.0")
 
 		resp, err := p.client().Do(req)
 		if err != nil {

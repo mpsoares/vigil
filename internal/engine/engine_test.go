@@ -3,8 +3,8 @@ package engine
 import (
 	"testing"
 
-	"pkg-assess/internal/advisory"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestSeverityNormalization_CVSS30_31_40_Qualitative_Unknown(t *testing.T) {

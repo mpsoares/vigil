@@ -17,7 +17,7 @@ func WriteFileAtomic(targetPath string, data []byte) error {
 		return fmt.Errorf("output parent %q is not a directory", dir)
 	}
 
-	tmp, err := os.CreateTemp(dir, ".pkg-assess-*.tmp")
+	tmp, err := os.CreateTemp(dir, ".vigil-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temporary file in %q: %w", dir, err)
 	}

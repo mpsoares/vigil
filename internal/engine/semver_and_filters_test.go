@@ -3,8 +3,8 @@ package engine
 import (
 	"testing"
 
-	"pkg-assess/internal/advisory"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 func TestCompareVersions_And_ChooseRecommendedFix(t *testing.T) {

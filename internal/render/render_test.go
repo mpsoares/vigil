@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"pkg-assess/internal/model"
-	"pkg-assess/internal/version"
+	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/version"
 )
 
 func sampleReport() model.AssessmentReport {

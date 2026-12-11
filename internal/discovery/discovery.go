@@ -10,9 +10,9 @@ import (
 	"sort"
 	"strings"
 
-	"pkg-assess/internal/glob"
-	"pkg-assess/internal/inventory"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/glob"
+	"github.com/mpsoares/vigil/internal/inventory"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // RestoreFunc is an optional callback invoked only when --allow-restore is explicitly enabled
@@ -366,7 +366,7 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			Ecosystem:    string(model.EcosystemNuGet),
 			Status:       model.CoverageUnassessed,
 			Reason:       "missing project.assets.json and packages.lock.json",
-			Instructions: fmt.Sprintf("Run 'dotnet restore %q' (or re-run pkg-assess with --allow-restore) to generate obj/project.assets.json, or enable packages.lock.json via <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>.", relProj),
+			Instructions: fmt.Sprintf("Run 'dotnet restore %q' (or re-run vigil with --allow-restore) to generate obj/project.assets.json, or enable packages.lock.json via <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>.", relProj),
 		})
 	}
 

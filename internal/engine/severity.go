@@ -9,8 +9,8 @@ import (
 	gocvss31 "github.com/pandatix/go-cvss/31"
 	gocvss40 "github.com/pandatix/go-cvss/40"
 
-	"pkg-assess/internal/advisory"
-	"pkg-assess/internal/model"
+	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // NormalizeScore maps a CVSS v3.x / v4.0 numeric base score into V1 normalized severity labels.
