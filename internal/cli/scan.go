@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -84,12 +85,17 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		VerboseLog:   verboseLog,
 	})
 
+	displayTarget := opts.Target
+	if abs, err := filepath.Abs(opts.Target); err == nil {
+		displayTarget = abs
+	}
+
 	report := model.AssessmentReport{
 		Metadata: model.ReportMetadata{
 			SchemaVersion:      version.SchemaVersion,
 			ToolVersion:        version.Version,
 			ScanTimestamp:      scanTS,
-			TargetPath:         opts.Target,
+			TargetPath:         displayTarget,
 			AdvisorySource:     provider.Name(),
 			EffectiveOptions:   opts.ToEffectiveOptions(),
 			AssessedFiles:      discRes.AssessedFiles,

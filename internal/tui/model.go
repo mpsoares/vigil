@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -164,6 +165,11 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		enrichStr = strings.Join(opts.Enrichments, ",")
 	}
 
+	target := opts.Target
+	if abs, err := filepath.Abs(target); err == nil {
+		target = abs
+	}
+
 	m := Model{
 		ctx:            ctx,
 		deps:           deps,
@@ -171,7 +177,7 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		screen:         screenConfig,
 		width:          120,
 		height:         34,
-		target:         opts.Target,
+		target:         target,
 		ecosystem:      opts.Ecosystem,
 		sources:        sourcesStr,
 		enrich:         enrichStr,

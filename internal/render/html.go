@@ -27,7 +27,11 @@ func FormatHTML(report model.AssessmentReport) []byte {
 
 	// Header Banner
 	b.WriteString(`<div style="background:#0f172a;color:#f8fafc;padding:20px 24px;">`)
-	fmt.Fprintf(&b, `<h1 style="margin:0 0 6px 0;font-size:20px;font-weight:700;">vigil Security Remediation Plan</h1>`)
+	title := "vigil Security Remediation Plan"
+	if name := shortScopeTitle(report.Metadata.TargetPath); name != "" {
+		title += " — " + name
+	}
+	fmt.Fprintf(&b, `<h1 style="margin:0 0 6px 0;font-size:20px;font-weight:700;">%s</h1>`, escHTML(title))
 	fmt.Fprintf(&b, `<div style="font-size:13px;color:#cbd5e1;">Scope: <code style="background:#1e293b;padding:2px 6px;border-radius:4px;color:#f1f5f9;">%s</code> &nbsp;|&nbsp; Scanned: %s &nbsp;|&nbsp; Source: %s</div>`,
 		escHTML(report.Metadata.TargetPath), escHTML(report.Metadata.ScanTimestamp), escHTML(report.Metadata.AdvisorySource))
 	if len(report.Metadata.EnrichmentSources) > 0 {

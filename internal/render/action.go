@@ -406,13 +406,29 @@ func buildVerifyCommand(report model.AssessmentReport) string {
 	return strings.Join(parts, " ")
 }
 
+func shortScopeTitle(targetPath string) string {
+	clean := strings.TrimRight(strings.ReplaceAll(strings.TrimSpace(targetPath), "\\", "/"), "/")
+	if clean == "" || clean == "." {
+		return ""
+	}
+	base := path.Base(clean)
+	if base == "" || base == "." || base == "/" {
+		return ""
+	}
+	return base
+}
+
 // FormatActionMarkdown renders a concise, objective developer remediation checklist
 // tailored for Azure DevOps Work Items, GitHub Issues, and engineering PRs.
 func FormatActionMarkdown(report model.AssessmentReport) []byte {
 	plan := BuildActionPlan(report)
 	var b bytes.Buffer
 
-	fmt.Fprintf(&b, "# Security Remediation Plan\n\n")
+	if name := shortScopeTitle(report.Metadata.TargetPath); name != "" {
+		fmt.Fprintf(&b, "# Security Remediation Plan — %s\n\n", mdEscape(name))
+	} else {
+		fmt.Fprintf(&b, "# Security Remediation Plan\n\n")
+	}
 	fmt.Fprintf(&b, "- **Scope:** `%s`\n", mdEscape(report.Metadata.TargetPath))
 	fmt.Fprintf(&b, "- **Scanned (UTC):** `%s` | **Source:** %s", mdEscape(report.Metadata.ScanTimestamp), mdEscape(report.Metadata.AdvisorySource))
 	if len(report.Metadata.EnrichmentSources) > 0 {
