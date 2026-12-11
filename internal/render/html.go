@@ -35,11 +35,27 @@ func FormatHTML(report model.AssessmentReport) []byte {
 	}
 	b.WriteString(`</div><div style="padding:20px 24px;">`)
 
-	// Coverage Warning (if incomplete)
+	// Coverage Warning (whenever assessed < eligible: failed, unassessed, or unsupported)
 	eligible := report.Coverage.Discovered - report.Coverage.Excluded
-	if report.Coverage.Unassessed > 0 && report.Coverage.CoveragePercent < 100 {
-		fmt.Fprintf(&b, `<div style="background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;"><strong>Partial Coverage Warning:</strong> %d of %d eligible projects assessed (%.1f%%). %d project(s) lack restored lockfiles/assets (run <code>dotnet restore</code> or <code>--allow-restore</code>).</div>`,
-			report.Coverage.Assessed, eligible, report.Coverage.CoveragePercent, report.Coverage.Unassessed)
+	if eligible > 0 && report.Coverage.Assessed < eligible {
+		var gapParts []string
+		if report.Coverage.Failed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d failed", report.Coverage.Failed))
+		}
+		if report.Coverage.Unassessed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unassessed", report.Coverage.Unassessed))
+		}
+		if report.Coverage.Unsupported > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unsupported", report.Coverage.Unsupported))
+		}
+		hint := ""
+		if report.Coverage.Unassessed > 0 && !report.Metadata.EffectiveOptions.AllowRestore {
+			hint = ` Run <code>dotnet restore</code> (or <code>--allow-restore</code>) / <code>npm install --package-lock-only</code> to improve coverage.`
+		} else if report.Coverage.Failed > 0 {
+			hint = ` Check Operational Errors below for failed restore/parse details.`
+		}
+		fmt.Fprintf(&b, `<div style="background:#fffbeb;border-left:4px solid #d97706;padding:12px 16px;margin-bottom:16px;border-radius:4px;color:#92400e;"><strong>Partial Coverage Warning:</strong> %d of %d eligible projects assessed (%.1f%%) &mdash; %s.%s</div>`,
+			report.Coverage.Assessed, eligible, report.Coverage.CoveragePercent, escHTML(strings.Join(gapParts, ", ")), hint)
 	}
 
 	// KPI Summary Table (email-safe layout)
@@ -76,6 +92,28 @@ func FormatHTML(report model.AssessmentReport) []byte {
 	b.WriteString(`<li>Re-run <code>vigil</code> to confirm exit code <code>0</code>:</li></ul>`)
 	fmt.Fprintf(&b, `<pre style="margin:0;padding:10px 12px;background:#0f172a;color:#e2e8f0;border-radius:4px;font-family:Consolas,Monaco,monospace;font-size:12px;overflow-x:auto;">%s</pre>`, escHTML(plan.VerifyCommand))
 	b.WriteString(`</div>`)
+
+	// Operational Errors (e.g., failed dotnet restore or malformed lockfiles)
+	if len(report.OperationalErrors) > 0 {
+		b.WriteString(`<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:12px 16px;margin-top:16px;color:#991b1b;">`)
+		fmt.Fprintf(&b, `<h3 style="margin:0 0 6px 0;font-size:14px;">Operational Errors (%d)</h3><ul style="margin:0;padding-left:18px;font-size:12px;">`, len(report.OperationalErrors))
+		maxErrs := len(report.OperationalErrors)
+		if maxErrs > 25 {
+			maxErrs = 25
+		}
+		for i := 0; i < maxErrs; i++ {
+			oe := report.OperationalErrors[i]
+			if oe.Scope != "" {
+				fmt.Fprintf(&b, `<li><code>[%s]</code> <strong>%s</strong>: %s</li>`, escHTML(oe.Code), escHTML(oe.Scope), escHTML(oe.Message))
+			} else {
+				fmt.Fprintf(&b, `<li><code>[%s]</code> %s</li>`, escHTML(oe.Code), escHTML(oe.Message))
+			}
+		}
+		if len(report.OperationalErrors) > maxErrs {
+			fmt.Fprintf(&b, `<li>...and %d more operational error(s)</li>`, len(report.OperationalErrors)-maxErrs)
+		}
+		b.WriteString(`</ul></div>`)
+	}
 
 	// Footer Disclaimer
 	fmt.Fprintf(&b, `<div style="margin-top:18px;padding-top:12px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">%s<br>%s</div>`,

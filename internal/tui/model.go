@@ -1121,8 +1121,19 @@ func (m Model) viewResults() string {
 	)
 	b.WriteString(header + "\n")
 
-	if rep.Coverage.Unassessed > 0 && rep.Coverage.CoveragePercent < 100 {
-		b.WriteString(m.theme.warn.Render(fmt.Sprintf("⚠ WARNING: %d of %d eligible projects unassessed (press 'v' for Coverage tab or 'c' to enable --allow-restore)", rep.Coverage.Unassessed, eligible)) + "\n")
+	if eligible > 0 && rep.Coverage.Assessed < eligible {
+		var gapParts []string
+		if rep.Coverage.Failed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d failed", rep.Coverage.Failed))
+		}
+		if rep.Coverage.Unassessed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unassessed", rep.Coverage.Unassessed))
+		}
+		if rep.Coverage.Unsupported > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unsupported", rep.Coverage.Unsupported))
+		}
+		b.WriteString(m.theme.warn.Render(fmt.Sprintf("⚠ WARNING: %d/%d eligible projects assessed (%s) — press 'v' for Coverage tab",
+			rep.Coverage.Assessed, eligible, strings.Join(gapParts, ", "))) + "\n")
 	}
 
 	// Severity & scope summary line

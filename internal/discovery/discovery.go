@@ -256,14 +256,20 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			continue
 		}
 
-		// Legacy non-SDK project paired with packages.config
+		// Legacy non-SDK project (e.g., .NET Framework MSBuild 2003 .csproj without PackageReference)
 		if !info.IsSDKStyle && !info.HasPackageReferences {
-			if _, hasPkgCfg := packagesConfigDirs[info.ProjectDir]; hasPkgCfg {
+			assetsPath := inventory.ResolveProjectAssetsPath(info)
+			lockPath := inventory.ResolvePackagesLockPath(info)
+			if !fileExists(assetsPath) && lockPath == "" {
+				reason := "legacy non-SDK .csproj without PackageReference is not supported (requires SDK-style or PackageReference)"
+				if _, hasPkgCfg := packagesConfigDirs[info.ProjectDir]; hasPkgCfg {
+					reason = "legacy non-SDK .csproj using packages.config is not supported"
+				}
 				addCoverage(&res.Coverage, model.CoverageItem{
 					ProjectPath: relProj,
 					Ecosystem:   string(model.EcosystemNuGet),
 					Status:      model.CoverageUnsupported,
-					Reason:      "legacy non-SDK .csproj using packages.config is not supported in V1",
+					Reason:      reason,
 				})
 				continue
 			}

@@ -115,6 +115,35 @@ func TestDiscoverAndParse_SingleFileTarget(t *testing.T) {
 	}
 }
 
+func TestDiscoverAndParse_LegacyNonSDKCsprojWithoutPackagesConfigIsUnsupported(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "OldWinForms", "Tool.csproj")
+	writeFile(t, legacy, `<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup>
+</Project>`)
+
+	restoreCalled := false
+	res, err := DiscoverAndParse(context.Background(), Options{
+		Target:       root,
+		Ecosystem:    "nuget",
+		AllowRestore: true,
+		RestoreFn: func(_ context.Context, _ string) error {
+			restoreCalled = true
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("DiscoverAndParse failed: %v", err)
+	}
+	if restoreCalled {
+		t.Errorf("must not invoke dotnet restore on legacy non-SDK .csproj without PackageReference")
+	}
+	if res.Coverage.Unsupported != 1 || res.Coverage.Unassessed != 0 {
+		t.Errorf("expected 1 unsupported and 0 unassessed, got %+v", res.Coverage)
+	}
+}
+
 func writeFile(t *testing.T, p, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

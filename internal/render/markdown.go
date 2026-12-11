@@ -27,9 +27,23 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 		report.Coverage.Assessed, eligible, report.Coverage.CoveragePercent,
 		report.Coverage.Unassessed, report.Coverage.Unsupported, report.Coverage.Failed, report.Coverage.Excluded)
 
-	if report.Coverage.Unassessed > 0 && report.Coverage.CoveragePercent < 100 {
-		fmt.Fprintf(&b, "> **Warning:** %d of %d eligible projects were not assessed. Run `dotnet restore` (or `--allow-restore`) / `npm install --package-lock-only` for full coverage.\n\n",
-			report.Coverage.Unassessed, eligible)
+	if eligible > 0 && report.Coverage.Assessed < eligible {
+		var gapParts []string
+		if report.Coverage.Failed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d failed", report.Coverage.Failed))
+		}
+		if report.Coverage.Unassessed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unassessed", report.Coverage.Unassessed))
+		}
+		if report.Coverage.Unsupported > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unsupported", report.Coverage.Unsupported))
+		}
+		hint := ""
+		if report.Coverage.Unassessed > 0 && !report.Metadata.EffectiveOptions.AllowRestore {
+			hint = " Run `dotnet restore` (or `--allow-restore`) / `npm install --package-lock-only` for full coverage."
+		}
+		fmt.Fprintf(&b, "> **Warning:** %d of %d eligible projects assessed (%.1f%%) — %s.%s\n\n",
+			report.Coverage.Assessed, eligible, report.Coverage.CoveragePercent, strings.Join(gapParts, ", "), hint)
 	}
 
 	// Summary table

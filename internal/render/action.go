@@ -422,8 +422,18 @@ func FormatActionMarkdown(report model.AssessmentReport) []byte {
 
 	eligible := report.Coverage.Discovered - report.Coverage.Excluded
 	fmt.Fprintf(&b, "- **Coverage:** `%d/%d` projects assessed (`%.1f%%`)", report.Coverage.Assessed, eligible, report.Coverage.CoveragePercent)
-	if report.Coverage.Unassessed > 0 {
-		fmt.Fprintf(&b, " — _%d unassessed (run `dotnet restore` / `--allow-restore`)_", report.Coverage.Unassessed)
+	if report.Coverage.Assessed < eligible {
+		var gapParts []string
+		if report.Coverage.Failed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d failed", report.Coverage.Failed))
+		}
+		if report.Coverage.Unassessed > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unassessed", report.Coverage.Unassessed))
+		}
+		if report.Coverage.Unsupported > 0 {
+			gapParts = append(gapParts, fmt.Sprintf("%d unsupported", report.Coverage.Unsupported))
+		}
+		fmt.Fprintf(&b, " — _%s_", strings.Join(gapParts, ", "))
 	}
 	b.WriteString("\n")
 	fmt.Fprintf(&b, "- **Action Summary:** `%d` packages to address (`%d` Quick Wins [Patch/Minor], `%d` Major Upgrades, `%d` Transitive/Unfixable) across `%d` prod and `%d` test projects\n\n",

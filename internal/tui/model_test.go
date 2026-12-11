@@ -171,7 +171,7 @@ func TestTUI_Config_Scan_Filters_Detail_Coverage_And_Export(t *testing.T) {
 
 	// Verify package view renders both packages and coverage warning
 	view := m.View()
-	if !strings.Contains(view, "prod-lib") || !strings.Contains(view, "dev-tool") || !strings.Contains(view, "WARNING: 1 of 2") {
+	if !strings.Contains(view, "prod-lib") || !strings.Contains(view, "dev-tool") || !strings.Contains(view, "WARNING: 1/2") {
 		t.Errorf("unexpected results view:\n%s", view)
 	}
 
