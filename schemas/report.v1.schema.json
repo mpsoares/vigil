@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pkg-assess.local/schemas/report.v1.schema.json",
+  "title": "pkg-assess V1 Assessment Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "metadata",
+    "assessmentStatus",
+    "policyStatus",
+    "metrics",
+    "coverage",
+    "findings",
+    "operationalErrors"
+  ],
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "toolVersion",
+        "scanTimestamp",
+        "targetPath",
+        "advisorySource",
+        "effectiveOptions",
+        "assessedFiles",
+        "withdrawnFiltered",
+        "scopeDisclaimer",
+        "assessmentBoundary"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "string", "const": "1.1.0" },
+        "toolVersion": { "type": "string" },
+        "scanTimestamp": { "type": "string", "format": "date-time" },
+        "targetPath": { "type": "string" },
+        "advisorySource": { "type": "string" },
+        "effectiveOptions": {
+          "type": "object",
+          "required": [
+            "ecosystem",
+            "format",
+            "failOn",
+            "failOnUnknown",
+            "excludePaths",
+            "excludePackages",
+            "allowRestore",
+            "timeoutSeconds",
+            "noColor",
+            "verbose"
+          ],
+          "properties": {
+            "ecosystem": { "type": "string", "enum": ["all", "nuget", "npm"] },
+            "format": { "type": "string", "enum": ["table", "json", "markdown", "sarif", "csv"] },
+            "output": { "type": "string" },
+            "failOn": { "type": "string", "enum": ["low", "medium", "high", "critical", "none"] },
+            "failOnUnknown": { "type": "boolean" },
+            "failOnFixableOnly": { "type": "boolean" },
+            "ignoreDevInPolicy": { "type": "boolean" },
+            "failOnUnassessed": { "type": "boolean" },
+            "minCoverage": { "type": "number", "minimum": 0, "maximum": 100 },
+            "filterAffectsPolicy": { "type": "boolean" },
+            "severities": { "type": "array", "items": { "type": "string" } },
+            "minSeverity": { "type": "string" },
+            "fixableOnly": { "type": "boolean" },
+            "unfixableOnly": { "type": "boolean" },
+            "prodOnly": { "type": "boolean" },
+            "excludeOptional": { "type": "boolean" },
+            "directOnly": { "type": "boolean" },
+            "groupBy": { "type": "string", "enum": ["finding", "package", "project"] },
+            "view": { "type": "string", "enum": ["summary", "compact", "detailed"] },
+            "sort": { "type": "string", "enum": ["cvss", "severity", "package", "count"] },
+            "limit": { "type": "integer", "minimum": 0 },
+            "showCoverage": { "type": "string", "enum": ["summary", "gaps", "all"] },
+            "maxWidth": { "type": "integer", "minimum": 0 },
+            "excludePaths": { "type": "array", "items": { "type": "string" } },
+            "excludePackages": { "type": "array", "items": { "type": "string" } },
+            "excludeAdvisories": { "type": "array", "items": { "type": "string" } },
+            "allowRestore": { "type": "boolean" },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "noColor": { "type": "boolean" },
+            "verbose": { "type": "boolean" }
+          }
+        },
+        "assessedFiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256", "kind", "ecosystem"],
+            "properties": {
+              "path": { "type": "string" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "kind": { "type": "string" },
+              "ecosystem": { "type": "string", "enum": ["NuGet", "npm"] }
+            }
+          }
+        },
+        "withdrawnFiltered": { "type": "integer", "minimum": 0 },
+        "scopeDisclaimer": { "type": "string" },
+        "assessmentBoundary": { "type": "string" }
+      }
+    },
+    "assessmentStatus": { "type": "string", "enum": ["complete", "partial", "failed"] },
+    "policyStatus": { "type": "string", "enum": ["pass", "fail", "not-evaluated"] },
+    "metrics": {
+      "type": "object",
+      "required": ["uniqueAdvisories", "affectedPackageVersions", "affectedOccurrences", "totalFindings", "displayedFindings", "filteredOutFindings", "bySeverity"],
+      "properties": {
+        "uniqueAdvisories": { "type": "integer", "minimum": 0 },
+        "affectedPackageVersions": { "type": "integer", "minimum": 0 },
+        "affectedOccurrences": { "type": "integer", "minimum": 0 },
+        "totalFindings": { "type": "integer", "minimum": 0 },
+        "displayedFindings": { "type": "integer", "minimum": 0 },
+        "filteredOutFindings": { "type": "integer", "minimum": 0 },
+        "bySeverity": {
+          "type": "object",
+          "required": ["critical", "high", "medium", "low", "unknown"],
+          "properties": {
+            "critical": { "type": "integer", "minimum": 0 },
+            "high": { "type": "integer", "minimum": 0 },
+            "medium": { "type": "integer", "minimum": 0 },
+            "low": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "directFindings": { "type": "integer", "minimum": 0 },
+        "transitiveFindings": { "type": "integer", "minimum": 0 },
+        "prodFindings": { "type": "integer", "minimum": 0 },
+        "devOnlyFindings": { "type": "integer", "minimum": 0 },
+        "optionalFindings": { "type": "integer", "minimum": 0 },
+        "fixableFindings": { "type": "integer", "minimum": 0 },
+        "unfixableFindings": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "required": [
+        "discovered",
+        "assessed",
+        "unassessed",
+        "excluded",
+        "unsupported",
+        "failed",
+        "items",
+        "unresolvedItems",
+        "excludedPackages"
+      ],
+      "properties": {
+        "discovered": { "type": "integer", "minimum": 0 },
+        "assessed": { "type": "integer", "minimum": 0 },
+        "unassessed": { "type": "integer", "minimum": 0 },
+        "excluded": { "type": "integer", "minimum": 0 },
+        "unsupported": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "coveragePercent": { "type": "number", "minimum": 0, "maximum": 100 },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["projectPath", "ecosystem", "status"],
+            "properties": {
+              "projectPath": { "type": "string" },
+              "inventoryPath": { "type": "string" },
+              "ecosystem": { "type": "string" },
+              "status": { "type": "string", "enum": ["assessed", "unassessed", "excluded", "unsupported", "failed"] },
+              "reason": { "type": "string" },
+              "instructions": { "type": "string" }
+            }
+          }
+        },
+        "unresolvedItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["projectPath", "inventoryPath", "ecosystem", "name", "reason"],
+            "properties": {
+              "projectPath": { "type": "string" },
+              "inventoryPath": { "type": "string" },
+              "ecosystem": { "type": "string" },
+              "name": { "type": "string" },
+              "rawSpec": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "excludedPackages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["ecosystem", "name", "resolvedVersion", "pattern", "projectPath", "context"],
+            "properties": {
+              "ecosystem": { "type": "string", "enum": ["NuGet", "npm"] },
+              "name": { "type": "string" },
+              "resolvedVersion": { "type": "string" },
+              "pattern": { "type": "string" },
+              "projectPath": { "type": "string" },
+              "context": { "type": "string" }
+            }
+          }
+        },
+        "excludedAdvisories": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["package", "locations", "dependencyContext", "advisory", "severity", "remediation", "limitations"],
+        "properties": {
+          "package": {
+            "type": "object",
+            "required": ["ecosystem", "name", "resolvedVersion"],
+            "properties": {
+              "ecosystem": { "type": "string", "enum": ["NuGet", "npm"] },
+              "name": { "type": "string" },
+              "resolvedVersion": { "type": "string" },
+              "localAlias": { "type": "string" }
+            }
+          },
+          "locations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["projectPath", "context", "inventoryPath", "dependencyContext"],
+              "properties": {
+                "projectPath": { "type": "string" },
+                "context": { "type": "string" },
+                "inventoryPath": { "type": "string" },
+                "localAlias": { "type": "string" },
+                "dependencyContext": { "type": "string", "enum": ["direct", "transitive", "unknown"] },
+                "isDev": { "type": "boolean" },
+                "isOptional": { "type": "boolean" }
+              }
+            }
+          },
+          "dependencyContext": {
+            "type": "object",
+            "required": ["relationship"],
+            "properties": {
+              "relationship": { "type": "string", "enum": ["direct", "transitive", "unknown"] },
+              "isDev": { "type": "boolean" },
+              "isOptional": { "type": "boolean" }
+            }
+          },
+          "advisory": {
+            "type": "object",
+            "required": ["id", "aliases", "summary", "references", "sources", "retrievedAt"],
+            "properties": {
+              "id": { "type": "string" },
+              "aliases": { "type": "array", "items": { "type": "string" } },
+              "summary": { "type": "string" },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["url"],
+                  "properties": {
+                    "type": { "type": "string" },
+                    "url": { "type": "string" }
+                  }
+                }
+              },
+              "published": { "type": "string" },
+              "modified": { "type": "string" },
+              "sources": { "type": "array", "items": { "type": "string" } },
+              "retrievedAt": { "type": "string" }
+            }
+          },
+          "severity": {
+            "type": "object",
+            "required": ["normalized"],
+            "properties": {
+              "normalized": { "type": "string", "enum": ["critical", "high", "medium", "low", "unknown"] },
+              "rawScore": { "type": "number" },
+              "vector": { "type": "string" },
+              "source": { "type": "string" }
+            }
+          },
+          "remediation": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["type", "version"],
+              "properties": {
+                "type": { "type": "string", "enum": ["fixed", "last_affected"] },
+                "version": { "type": "string" },
+                "rangeType": { "type": "string" },
+                "advisoryId": { "type": "string" }
+              }
+            }
+          },
+          "recommendedFix": { "type": "string" },
+          "isFixable": { "type": "boolean" },
+          "limitations": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "operationalErrors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": { "type": "string" },
+          "scope": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

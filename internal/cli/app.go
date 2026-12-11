@@ -1,0 +1,111 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"pkg-assess/internal/model"
+	"pkg-assess/internal/version"
+)
+
+const helpText = `pkg-assess - Local NuGet and npm dependency vulnerability assessment CLI
+
+Usage:
+  pkg-assess scan [target] [options]
+  pkg-assess --help | --version
+
+Arguments:
+  [target]                               Local directory path or single supported project/manifest file
+                                         (*.csproj, package.json). Defaults to '.' (current directory).
+
+Scope & Discovery Options:
+  --ecosystem <all|nuget|npm>            Ecosystems to scan (default: all)
+  --exclude-path <glob>                  Repeatable path exclusion glob pattern
+  --exclude-package <ecosystem:pattern>  Repeatable package exclusion (e.g., npm:lodash, nuget:Foo.*)
+  --exclude-advisory <id>                Repeatable advisory ID/alias exclusion (e.g., GHSA-..., CVE-...)
+  --allow-restore                        Permit invoking 'dotnet restore' when project.assets.json is missing
+  --timeout <seconds>                    HTTP and subprocess timeout in seconds (default: 30)
+
+Filtering Options (Report Triage):
+  --severity <list>                      Comma-separated severities to include (critical,high,medium,low,unknown)
+  --min-severity <level>                 Minimum severity to display (low|medium|high|critical)
+  --fixable-only                         Include only findings with a published fixed upgrade version
+  --unfixable-only                       Include only findings with no published fixed upgrade version
+  --prod-only, --exclude-dev             Exclude dev-only dependencies from reported findings
+  --exclude-optional                     Exclude optional-only dependencies from reported findings
+  --direct-only                          Include only direct dependencies
+
+Output & Presentation Options:
+  --format <table|json|markdown|sarif|csv>
+                                         Output format written to stdout or --output (default: table)
+  --output <path>                        Write formatted output atomically to <path>
+  --group-by <finding|package|project>   Group table/markdown rows by finding, package, or project (default: finding)
+  --view <summary|compact|detailed>      Table detail density (default: compact)
+  --sort <cvss|severity|package|count>   Sort order (default: cvss)
+  --limit <n>                            Limit number of displayed rows/groups (0 = unlimited)
+  --show-coverage <summary|gaps|all>     Coverage listing verbosity in table output (default: summary)
+  --max-width <cols>                     Maximum terminal width hint for table truncation (default: 140, 0 = unlimited)
+  --no-color                             Disable ANSI colors in table output
+  --verbose                              Emit diagnostic logs to stderr
+
+Policy & CI Gate Options:
+  --fail-on <low|medium|high|critical|none>
+                                         Fail policy at or above severity threshold (default: high)
+  --fail-on-unknown                      Treat unknown severity findings as policy failures
+  --fail-on-fixable-only                 Only fail policy on findings with a published fixed version
+  --ignore-dev-in-policy                 Ignore dev-only findings when evaluating policy failure
+  --fail-on-unassessed                   Fail policy if any discovered project is unassessed
+  --min-coverage <percent>               Fail policy if assessed coverage % is below threshold (0-100)
+  --filter-affects-policy                Evaluate --fail-on against filtered findings instead of all findings
+
+General:
+  -h, --help                             Display usage information
+  -v, --version                          Display semantic version
+
+Exit Codes:
+  0  Assessment complete and policy passed
+  1  Assessment complete and policy failed
+  2  Operational error (partial/failed scan, invalid arguments, no assessable projects, or write error)
+
+Privacy & Network Notice:
+  pkg-assess queries the public OSV API (https://api.osv.dev/v1) using only normalized package
+  ecosystems, names, and exact resolved versions. Source code, .csproj files, package.json scripts,
+  and NuGet/npm authentication tokens are never uploaded.
+`
+
+// ScanHandler executes a validated scan request and returns an exit code.
+type ScanHandler func(ctx context.Context, opts Options, stdout, stderr io.Writer) int
+
+// App coordinates CLI invocation with explicit stdout/stderr streams for deterministic testing.
+type App struct {
+	Stdout      io.Writer
+	Stderr      io.Writer
+	ScanHandler ScanHandler
+}
+
+// Run executes the CLI with the given arguments and returns the process exit code.
+func (a *App) Run(ctx context.Context, args []string) int {
+	opts, err := ParseArgs(args)
+	if err != nil {
+		fmt.Fprintf(a.Stderr, "error: %s\n", err.Error())
+		return model.ExitOperationalError
+	}
+
+	if opts.ShowHelp {
+		fmt.Fprint(a.Stdout, helpText)
+		return model.ExitOK
+	}
+
+	if opts.ShowVersion {
+		fmt.Fprintf(a.Stdout, "pkg-assess %s\n", version.Version)
+		return model.ExitOK
+	}
+
+	if a.ScanHandler == nil {
+		fmt.Fprintln(a.Stderr, "error: scan handler is not configured")
+		return model.ExitOperationalError
+	}
+
+	return a.ScanHandler(ctx, opts, a.Stdout, a.Stderr)
+}

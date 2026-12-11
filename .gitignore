@@ -1,0 +1,12 @@
+# Compiled binaries
+pkg-assess
+pkg-assess.exe
+bin/
+
+# Temporary atomic output files
+.pkg-assess-*.tmp
+*.tmp
+
+# Local IDE files
+.vscode/
+.idea/
