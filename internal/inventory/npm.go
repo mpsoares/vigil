@@ -54,10 +54,8 @@ type npmLockPkgEntry struct {
 }
 
 type directDepInfo struct {
-	inProd     bool
-	inDev      bool
-	inOptional bool
-	rawSpec    string
+	inProd  bool
+	rawSpec string
 }
 
 // ParseNPMLockfile parses an npm package-lock.json (v2/v3) or npm-shrinkwrap.json paired with package.json.
@@ -120,13 +118,8 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 			if info.rawSpec == "" {
 				info.rawSpec = spec
 			}
-			switch depKind {
-			case "prod":
+			if depKind == "prod" {
 				info.inProd = true
-			case "dev":
-				info.inDev = true
-			case "opt":
-				info.inOptional = true
 			}
 			directByCtx[ctx][name] = info
 		}
@@ -334,19 +327,16 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 		// Determine direct contexts and check for ambiguous direct specs
 		matchedDirectContexts := []string{}
 		var matchedSpec string
-		var matchedDirectInfo directDepInfo
 		if !isNested {
 			if wsCtx != "." {
 				if di, ok := directByCtx[wsCtx][installedName]; ok {
 					matchedDirectContexts = append(matchedDirectContexts, wsCtx)
 					matchedSpec = di.rawSpec
-					matchedDirectInfo = di
 				}
 			} else {
 				if di, ok := directByCtx["."][installedName]; ok {
 					matchedDirectContexts = append(matchedDirectContexts, ".")
 					matchedSpec = di.rawSpec
-					matchedDirectInfo = di
 				}
 				// Check if hoisted on behalf of workspace member(s)
 				for _, w := range wsContexts {
@@ -354,7 +344,6 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 						matchedDirectContexts = append(matchedDirectContexts, w)
 						if matchedSpec == "" {
 							matchedSpec = di.rawSpec
-							matchedDirectInfo = di
 						}
 					}
 				}
@@ -374,18 +363,13 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 			continue
 		}
 
-		// devOptional also has an optional path from a production dependency;
-		// unlike dev, it does not mean the package is development-only.
+		// The lockfile flags account for every path to an install, so a
+		// devDependencies or optionalDependencies listing never adds one: npm
+		// leaves a flag unset when production also requires the package.
+		// devOptional has an optional path from a production dependency, so it
+		// is optional but not development-only.
 		isDev := entry.Dev
 		isOptional := entry.Optional || entry.DevOptional
-		if len(matchedDirectContexts) > 0 {
-			if !isDev && !entry.DevOptional && matchedDirectInfo.inDev && !matchedDirectInfo.inProd {
-				isDev = true
-			}
-			if !isOptional && matchedDirectInfo.inOptional && !matchedDirectInfo.inProd {
-				isOptional = true
-			}
-		}
 
 		var pkgLicense string
 		if extractLicenses {
@@ -394,21 +378,13 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 
 		if len(matchedDirectContexts) > 0 {
 			for _, ctx := range matchedDirectContexts {
-				// Per-context dev/optional refinement if declared differently per workspace
+				// A context that declares a production dependency requires it,
+				// whatever the flags say.
 				ctxDev := isDev
 				ctxOpt := isOptional
-				if di, ok := directByCtx[ctx][installedName]; ok {
-					if di.inProd {
-						ctxDev = false
-						ctxOpt = false
-					} else {
-						if di.inDev && !entry.DevOptional {
-							ctxDev = true
-						}
-						if di.inOptional {
-							ctxOpt = true
-						}
-					}
+				if di, ok := directByCtx[ctx][installedName]; ok && di.inProd {
+					ctxDev = false
+					ctxOpt = false
 				}
 				res.Occurrences = append(res.Occurrences, model.PackageOccurrence{
 					Ecosystem:         model.EcosystemNPM,

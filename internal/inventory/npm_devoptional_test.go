@@ -20,7 +20,7 @@ func TestNPM_DevAndOptionalClassification(t *testing.T) {
 			{"optional", `,"optional":true`, `{}`, false, true},
 			{"development-optional", `,"dev":true,"optional":true`, `{}`, true, true},
 			{"shared-development-production-optional", `,"devOptional":true`, `{}`, false, true},
-			{"direct-development", ``, `{"devDependencies":{"shared":"1.0.0"}}`, true, false},
+			{"direct-development", `,"dev":true`, `{"devDependencies":{"shared":"1.0.0"}}`, true, false},
 			{"direct-development-with-production-optional-path", `,"devOptional":true`, `{"devDependencies":{"shared":"1.0.0"}}`, false, true},
 			{"direct-optional", `,"optional":true`, `{"optionalDependencies":{"shared":"1.0.0"}}`, false, true},
 		} {
