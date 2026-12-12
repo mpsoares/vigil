@@ -110,3 +110,29 @@ func TestTUI_SuppressModal_AppendsRuleAndUpdatesResults(t *testing.T) {
 		t.Errorf("expected comment preserved and CVE-2026-7777 written to .vigil.yaml:\n%s", string(raw))
 	}
 }
+
+func TestTUI_ConfigTextField_IgnoresNullAndControlRunesOnCtrlS(t *testing.T) {
+	opts := cli.Options{Target: ".", Ecosystem: "all", Format: "table", FailOn: "high", NoCache: true}
+	m := NewModel(context.Background(), opts, cli.ScanDependencies{})
+	m.screen = screenConfig
+	m.cfgCursor = cfgMinCoverage
+
+	// Simulate Windows console delivering bare modifier NUL ('\x00') or control rune before Ctrl+S
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'\x00'}})
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'\x13', '\x1b', '\x7f'}})
+	if m.minCoverageInput != "" {
+		t.Fatalf("expected control/NUL runes ignored in text field, got %q", m.minCoverageInput)
+	}
+
+	// Pressing Ctrl+S from writable Min Coverage field launches scan cleanly without parse error
+	m, cmd := sendKey(m, tea.KeyMsg{Type: tea.KeyCtrlS})
+	if m.screen != screenScanning || cmd == nil || m.configErr != "" {
+		t.Fatalf("expected clean transition to screenScanning on Ctrl+S, got screen=%v err=%q", m.screen, m.configErr)
+	}
+
+	// Verify printable runes still work normally
+	var buf string
+	if !appendPrintableRunes(&buf, []rune{'\x00', '8', '5', '\x07'}) || buf != "85" {
+		t.Fatalf("expected appendPrintableRunes to keep only '85', got %q", buf)
+	}
+}

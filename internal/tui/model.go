@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -1028,12 +1029,14 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, tea.Quit
-		case tea.KeyRunes, tea.KeySpace:
-			*ptr += string(msg.Runes)
-			if msg.Type == tea.KeySpace {
-				*ptr += " "
-			}
+		case tea.KeySpace:
+			*ptr += " "
 			m.markConfigFieldModified(m.cfgCursor)
+			return m, nil
+		case tea.KeyRunes:
+			if !msg.Alt && appendPrintableRunes(ptr, msg.Runes) {
+				m.markConfigFieldModified(m.cfgCursor)
+			}
 			return m, nil
 		}
 		return m, nil
@@ -1174,13 +1177,14 @@ func (m Model) updateResults(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.searchQuery = ""
 			m.recomputeResultsView()
 			return m, nil
-		case tea.KeyRunes, tea.KeySpace:
-			if msg.Type == tea.KeySpace {
-				m.searchQuery += " "
-			} else {
-				m.searchQuery += string(msg.Runes)
-			}
+		case tea.KeySpace:
+			m.searchQuery += " "
 			m.recomputeResultsView()
+			return m, nil
+		case tea.KeyRunes:
+			if !msg.Alt && appendPrintableRunes(&m.searchQuery, msg.Runes) {
+				m.recomputeResultsView()
+			}
 			return m, nil
 		}
 		return m, nil
@@ -1404,7 +1408,9 @@ func (m Model) updateExport(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.exportPath = ""
 			return m, nil
 		case tea.KeyRunes:
-			m.exportPath += string(msg.Runes)
+			if !msg.Alt {
+				appendPrintableRunes(&m.exportPath, msg.Runes)
+			}
 			return m, nil
 		}
 		return m, nil
@@ -2300,6 +2306,24 @@ Views & Actions:
   r                  Re-run scan with current configuration
   q / Ctrl+C         Quit`
 	return m.theme.box.Render(help) + "\n" + m.theme.dim.Render("Press any of ?, Esc, Enter, or q to close help.") + "\n"
+}
+
+// appendPrintableRunes appends only printable non-control runes to dst,
+// filtering out NUL ('\x00') and ASCII/Unicode control characters that Windows
+// console drivers can emit on bare modifier keypresses (e.g., Ctrl before Ctrl+S).
+func appendPrintableRunes(dst *string, runes []rune) bool {
+	var b strings.Builder
+	for _, r := range runes {
+		if r == 0 || r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return false
+	}
+	*dst += b.String()
+	return true
 }
 
 func containsStr(slice []string, val string) bool {
