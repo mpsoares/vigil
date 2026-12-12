@@ -258,7 +258,9 @@ func (p *GHSAProvider) fetchBatch(ctx context.Context, ecoSlug string, chunk []m
 	q.Set("ecosystem", ecoSlug)
 	q.Set("per_page", "100")
 	for _, c := range chunk {
-		q.Add("affects", c.Name+"@"+c.ResolvedVersion)
+		// Repeated scalar parameters only filter the last package on GitHub.
+		// Use the documented array encoding so every coordinate is queried.
+		q.Add("affects[]", c.Name+"@"+c.ResolvedVersion)
 	}
 	nextURL := p.baseURL() + "/advisories?" + q.Encode()
 
