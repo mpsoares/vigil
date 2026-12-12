@@ -175,10 +175,12 @@ func (m Model) updateSuppress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlU:
 			*ptr = ""
 			return m, nil
-		case tea.KeyRunes, tea.KeySpace:
-			*ptr += string(msg.Runes)
-			if msg.Type == tea.KeySpace {
-				*ptr += " "
+		case tea.KeySpace:
+			*ptr += " "
+			return m, nil
+		case tea.KeyRunes:
+			if !msg.Alt {
+				appendPrintableRunes(ptr, msg.Runes)
 			}
 			return m, nil
 		}
