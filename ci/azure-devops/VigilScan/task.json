@@ -6,7 +6,7 @@
   "description": "Run vigil vulnerability, license, and supply-chain assessment with native SARIF upload and sticky PR comments.",
   "category": "Utility",
   "author": "mpsoares",
-  "version": { "Major": 2, "Minor": 0, "Patch": 1 },
+  "version": { "Major": 2, "Minor": 0, "Patch": 2 },
   "instanceNameFormat": "vigil scan $(target)",
   "inputs": [
     { "name": "target", "type": "filePath", "label": "Target Path", "defaultValue": "$(Build.SourcesDirectory)", "required": true },

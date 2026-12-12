@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "vigil-security-scanner",
   "name": "vigil Dependency Security Scanner",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "publisher": "mpsoares",
   "public": false,
   "categories": ["Azure Pipelines"],

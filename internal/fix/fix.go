@@ -57,6 +57,7 @@ type Options struct {
 	CreateBranch      string
 	PackageFilter     string
 	Runner            CommandRunner
+	Rescan            func(context.Context) (VerificationScan, error)
 }
 
 // Change records a single package upgrade or transitive pin edit to a manifest/props file.
@@ -95,6 +96,9 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 		DryRun:        opts.DryRun,
 		Changes:       []Change{},
 		ModifiedFiles: []string{},
+	}
+	if opts.Verify && opts.DryRun {
+		return res, fmt.Errorf("--verify and --dry-run cannot be combined")
 	}
 
 	rootDir := opts.RootDir
@@ -269,6 +273,19 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 	if opts.DryRun || len(newContents) == 0 {
 		return res, nil
 	}
+	if opts.Verify {
+		for _, change := range res.Changes {
+			if change.Ecosystem != model.EcosystemNuGet {
+				return res, fmt.Errorf("--verify is not supported for npm/Yarn/pnpm edits yet; no files were changed")
+			}
+		}
+		if opts.Rescan == nil {
+			return res, fmt.Errorf("--verify requires a post-fix scanner; no files were changed")
+		}
+		if len(affectedNuGetProjects) == 0 {
+			return res, fmt.Errorf("--verify has no supported target projects; no files were changed")
+		}
+	}
 	var snapshot *restoreSnapshot
 	if opts.Verify && opts.RollbackOnFailure {
 		var err error
@@ -312,7 +329,7 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 		}
 	}
 
-	// Optional verification via `dotnet restore` + `dotnet build`
+	// Verification requires restore, build, and a fresh assessment of the targets.
 	if opts.Verify && len(affectedNuGetProjects) > 0 {
 		projs := make([]string, 0, len(affectedNuGetProjects))
 		for p := range affectedNuGetProjects {
@@ -323,9 +340,9 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 		verifyFailed := false
 		for _, p := range projs {
 			dir := filepath.Dir(p)
-			_, rErrOut, rErr := runner.Run(ctx, dir, "dotnet", "restore", p)
+			_, rErrOut, rErr := runner.Run(ctx, dir, "dotnet", "restore", p, "--force-evaluate")
 			stepR := VerifyStep{
-				Command: fmt.Sprintf("dotnet restore %s", filepath.Base(p)),
+				Command: fmt.Sprintf("dotnet restore %s --force-evaluate", filepath.Base(p)),
 				Dir:     inventory.DisplayPath(rootDir, dir),
 				Success: rErr == nil,
 			}
@@ -350,6 +367,21 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 			}
 			res.VerifySteps = append(res.VerifySteps, stepB)
 		}
+		if !verifyFailed {
+			scan, err := opts.Rescan(ctx)
+			if err == nil {
+				err = ctx.Err()
+			}
+			if err == nil {
+				err = verifyRemediation(rootDir, report, res.Changes, affectedNuGetProjects, scan)
+			}
+			step := VerifyStep{Command: "vigil scan (post-fix)", Dir: ".", Success: err == nil}
+			if err != nil {
+				step.Error = err.Error()
+				verifyFailed = true
+			}
+			res.VerifySteps = append(res.VerifySteps, step)
+		}
 
 		if verifyFailed && opts.RollbackOnFailure {
 			if err := snapshot.restore(); err != nil {
@@ -362,7 +394,7 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 			return res, fmt.Errorf("verification failed; all file edits were rolled back")
 		}
 		if verifyFailed {
-			return res, fmt.Errorf("one or more dotnet restore/build verification steps failed")
+			return res, fmt.Errorf("one or more restore, build, or post-fix scan verification steps failed")
 		}
 	}
 

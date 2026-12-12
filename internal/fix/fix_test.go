@@ -73,6 +73,7 @@ func TestApply_NuGetCPMUpdateAndTransitivePinWithVerify(t *testing.T) {
 		Verify:        true,
 		CreateBranch:  "fix/security-updates",
 		Runner:        runner,
+		Rescan:        func(context.Context) (VerificationScan, error) { return cleanVerificationScan("App/App.csproj"), nil },
 	})
 	if err != nil {
 		t.Fatalf("Apply failed: %v", err)
@@ -83,7 +84,7 @@ func TestApply_NuGetCPMUpdateAndTransitivePinWithVerify(t *testing.T) {
 	if len(res.Changes) != 2 {
 		t.Fatalf("expected 2 changes, got %+v", res.Changes)
 	}
-	if len(res.VerifySteps) != 2 || !res.VerifySteps[0].Success || !res.VerifySteps[1].Success {
+	if len(res.VerifySteps) != 3 || !res.VerifySteps[0].Success || !res.VerifySteps[1].Success || !res.VerifySteps[2].Success {
 		t.Fatalf("expected restore + build verify steps to succeed, got %+v", res.VerifySteps)
 	}
 
@@ -138,11 +139,16 @@ func TestApply_RollbackOnVerifyFailureAndNPM(t *testing.T) {
 
 	// Test rollback when dotnet build fails
 	runner := &fakeRunner{failOn: "dotnet build"}
-	res, err := Apply(context.Background(), report, Options{
+	// Verify the NuGet edit separately; mixed npm verification must now fail
+	// before any file is written (covered by TestApplyVerifyMixedEditsAreAtomic).
+	nugetReport := report
+	nugetReport.Findings = report.Findings[:1]
+	res, err := Apply(context.Background(), nugetReport, Options{
 		RootDir:           root,
 		Verify:            true,
 		RollbackOnFailure: true,
 		Runner:            runner,
+		Rescan:            func(context.Context) (VerificationScan, error) { return cleanVerificationScan("App.csproj"), nil },
 	})
 	if err == nil || !res.RolledBack {
 		t.Fatalf("expected rollback on build failure, got err=%v res=%+v", err, res)

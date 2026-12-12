@@ -55,7 +55,7 @@ func TestApplyRollbackRestoresRestoreOutputs(t *testing.T) {
 				t.Fatal(err)
 			}
 			report := model.AssessmentReport{Metadata: model.ReportMetadata{TargetPath: root}, Findings: []model.Finding{{Package: model.FindingPackage{Ecosystem: model.EcosystemNuGet, Name: "Example", ResolvedVersion: "1.0.0"}, DependencyContext: model.FindingDependencyContext{Relationship: model.DepDirect}, RecommendedFix: "1.0.1", IsFixable: true, Locations: []model.FindingLocation{{ProjectPath: "App.csproj"}}}}}
-			res, err := Apply(context.Background(), report, Options{RootDir: root, Verify: true, RollbackOnFailure: true, Runner: restoreWritingRunner{t: t, root: root, fail: fail}})
+			res, err := Apply(context.Background(), report, Options{RootDir: root, Verify: true, RollbackOnFailure: true, Runner: restoreWritingRunner{t: t, root: root, fail: fail}, Rescan: func(context.Context) (VerificationScan, error) { return cleanVerificationScan("App.csproj"), nil }})
 			if err == nil || !res.RolledBack {
 				t.Fatalf("expected rollback: %+v, %v", res, err)
 			}

@@ -15,6 +15,7 @@ import (
 	"github.com/mpsoares/vigil/internal/discovery"
 	"github.com/mpsoares/vigil/internal/engine"
 	"github.com/mpsoares/vigil/internal/enrich"
+	"github.com/mpsoares/vigil/internal/fix"
 	"github.com/mpsoares/vigil/internal/health"
 	"github.com/mpsoares/vigil/internal/license"
 	"github.com/mpsoares/vigil/internal/model"
@@ -35,6 +36,7 @@ type ScanDependencies struct {
 	EnricherFactory func(opts Options, verboseLog func(string, ...any)) []enrich.Enricher
 	RestoreFactory  func(opts Options, verboseLog func(string, ...any)) restore.Runner
 	Clock           func() time.Time
+	FixRunner       fix.CommandRunner
 }
 
 // ScanOutcome holds both the rendered report and the full active (unfiltered) findings list

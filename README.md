@@ -15,6 +15,13 @@
 - Clean results ("No known vulnerabilities found") are always qualified by scanned scope, advisory source, and UTC assessment timestamp.
 - By default, `vigil` performs **zero repository execution** and mutates **zero files** inside the scanned directory.
 
+## v2.0.2 verification corrections
+
+- `apply-fix --verify` requires a complete initial assessment and supports NuGet edits only. If the plan includes npm, Yarn, or pnpm manifest edits, it exits with an operational error before writing files or creating a branch. Full JavaScript package-manager verification is not implemented in this version. `--dry-run` and `--verify` cannot be combined.
+- Successful verification now requires `dotnet restore --force-evaluate`, `dotnet build --no-restore`, and a fresh post-fix scan with advisory caching and automatic restore disabled. Every targeted project must be assessed, the old package version must be absent, and the targeted advisory (including aliases) must no longer affect that project, even at a newer version. Display filters, suppressions, baseline gates, and loss of a published fixed version cannot turn a surviving target into success. Unrelated findings are not a verification failure.
+- A failed/incomplete post-fix scan triggers the existing transactional rollback when `--rollback-on-failure` is set. Without that flag, verification still fails but applied edits remain. JSON and table output include the post-fix scan as a verification step. No-edit runs report that there are no applicable changes; they do not claim a restore/build was performed.
+- Permanent offline regressions cover the benchmark's unsupported npm verification, stale lockfile, a surviving advisory without a fix, incomplete coverage/provider failure, mixed-edit preflight, and post-scan rollback. OCI layer-order and restore-output rollback regressions from v2.0.1 remain in the suite.
+
 ## v2.0.1 corrections
 
 - OCI archives follow `index.json` and the selected image manifest's layer order instead of sorting blobs by digest. Nested indexes are supported; the first supported image in index order is selected, as with the first image in Docker-save archives. Other platforms, unreferenced blobs, and attestation manifests are not merged. SHA-256 references and layer sizes are checked; missing, corrupt, or unsupported layers fail the assessment. Layers support tar/gzip and lower-layer whiteouts.
@@ -204,7 +211,7 @@ Key TUI controls inside the Results Explorer:
 | `--deny-license <spdx>` | _(none)_ | Explicit comma-separated SPDX license deny-list (auto-enables `--licenses`) |
 
 ### CI Integrations & Container Image
-- **GitHub Action:** Reference `mpsoares/vigil@v2.0.1` via the root [action.yml](action.yml) to run scans, post/update sticky PR comments (`<!-- vigil-pr-comment -->`), and upload SARIF 2.1.0 to GitHub Code Scanning.
+- **GitHub Action:** Reference `mpsoares/vigil@v2.0.2` via the root [action.yml](action.yml) to run scans, post/update sticky PR comments (`<!-- vigil-pr-comment -->`), and upload SARIF 2.1.0 to GitHub Code Scanning.
 - **Azure DevOps Task:** Package and install [ci/azure-devops](ci/azure-devops/vss-extension.json) for native `CodeAnalysisLogs` SARIF upload and sticky ADO Pull Request comment threads.
 - **Container Image:** Multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image built from [Dockerfile](Dockerfile) and published to `ghcr.io/mpsoares/vigil` with CycloneDX SBOM and GitHub build-provenance attestations.
 

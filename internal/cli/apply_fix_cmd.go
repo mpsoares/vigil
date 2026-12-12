@@ -107,6 +107,37 @@ func RunApplyFixCommand(ctx context.Context, args []string, deps ScanDependencie
 		fmt.Fprintf(stderr, "error: assessment failed; aborting apply-fix\n")
 		return model.ExitOperationalError
 	}
+	if verify && outcome.Report.AssessmentStatus != model.AssessmentComplete {
+		fmt.Fprintln(stderr, "error: --verify requires a complete initial assessment; no files were changed")
+		return model.ExitOperationalError
+	}
+	runner := deps.FixRunner
+	if runner == nil {
+		runner = fix.ExecRunner{Timeout: time.Duration(opts.TimeoutSeconds) * time.Second * 4}
+	}
+	rescan := func(scanCtx context.Context) (fix.VerificationScan, error) {
+		freshOpts := opts
+		freshOpts.SetFlags = make(map[string]bool, len(opts.SetFlags)+4)
+		for key, value := range opts.SetFlags {
+			freshOpts.SetFlags[key] = value
+		}
+		// Verification must read current inventories without automatically repairing
+		// missing ones, and must not reuse old advisory matches or baseline gates.
+		freshOpts.NoCache = true
+		freshOpts.CacheDir = ""
+		freshOpts.AllowRestore = false
+		freshOpts.Baseline = ""
+		freshOpts.FailOnNewOnly = false
+		freshOpts.ConfigPath = outcome.Report.Metadata.ConfigPath
+		for _, flag := range []string{"--no-cache", "--allow-restore", "--baseline", "--fail-on-new-only"} {
+			freshOpts.SetFlags[flag] = true
+		}
+		fresh := ExecuteScan(scanCtx, freshOpts, deps, verboseLog)
+		// Display filters (including fixable-only) must never hide a surviving
+		// target. Suppressed findings are also checked by the verifier.
+		fresh.Report.Findings = fresh.AllActiveFindings
+		return fix.VerificationScan{Report: fresh.Report, Occurrences: fresh.Occurrences}, fresh.TargetError
+	}
 
 	fixRes, fixErr := fix.Apply(ctx, outcome.Report, fix.Options{
 		RootDir:           outcome.Report.Metadata.TargetPath,
@@ -116,7 +147,8 @@ func RunApplyFixCommand(ctx context.Context, args []string, deps ScanDependencie
 		RollbackOnFailure: rollbackOnFail,
 		CreateBranch:      createBranch,
 		PackageFilter:     pkgFilter,
-		Runner:            fix.ExecRunner{Timeout: time.Duration(opts.TimeoutSeconds) * time.Second * 4},
+		Runner:            runner,
+		Rescan:            rescan,
 	})
 
 	if outFormat == "json" {
@@ -124,9 +156,21 @@ func RunApplyFixCommand(ctx context.Context, args []string, deps ScanDependencie
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(fixRes)
 	} else {
-		mode := "Applied"
+		mode := "No changes applied"
+		for _, change := range fixRes.Changes {
+			if change.Applied {
+				mode = "Applied"
+				break
+			}
+		}
 		if dryRun {
 			mode = "Dry-Run Planned"
+		} else if fixRes.RolledBack {
+			mode = "Rolled Back"
+		} else if verify && fixErr == nil && len(fixRes.Changes) > 0 {
+			mode = "Applied & Verified"
+		} else if verify && fixErr != nil && mode == "Applied" {
+			mode = "Applied; Verification Failed"
 		}
 		fmt.Fprintf(stdout, "vigil apply-fix (%s)  |  Target: %s\n", mode, outcome.Report.Metadata.TargetPath)
 		if fixRes.BranchCreated != "" {
@@ -170,7 +214,8 @@ Usage:
 Apply-Fix Options:
   --dry-run                   Preview planned edits without modifying files
   --pin-transitive            Add explicit pins/overrides for fixable transitive dependencies
-  --verify                    Run 'dotnet restore' and 'dotnet build' after applying NuGet edits
+  --verify                    Restore/build NuGet, then require a complete post-fix scan with targets removed
+                              npm/Yarn/pnpm verification is unsupported; fails before writing any edits
   --rollback-on-failure       Restore original files automatically if --verify fails
   --create-branch <name>      Create a new git branch before writing changes
   --package <name>            Restrict edits to a single package name
