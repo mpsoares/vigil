@@ -219,6 +219,8 @@ func renderFormatted(report model.AssessmentReport, format string, opts RenderOp
 		return FormatJSON(report)
 	case "action-md":
 		return FormatActionMarkdown(report), nil
+	case "pr-comment":
+		return FormatPRComment(report), nil
 	case "html":
 		return FormatHTML(report), nil
 	case "markdown":

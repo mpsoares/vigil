@@ -223,3 +223,48 @@ func TestFilterExcludedPackages(t *testing.T) {
 		t.Errorf("unexpected excluded: %+v", exc)
 	}
 }
+
+func TestBuildFindings_MaliciousAdvisoryAndPolicy(t *testing.T) {
+	coord := model.PackageCoordinate{Ecosystem: model.EcosystemNPM, Name: "evil-pkg", ResolvedVersion: "1.0.0"}
+	occs := []model.PackageOccurrence{{
+		Ecosystem:         model.EcosystemNPM,
+		Name:              "evil-pkg",
+		ResolvedVersion:   "1.0.0",
+		ProjectPath:       "package.json",
+		Context:           ".",
+		InventoryPath:     "package-lock.json",
+		DependencyContext: model.DepDirect,
+	}}
+	qRes := advisory.QueryResult{
+		Matches: map[model.PackageCoordinate][]string{coord: {"MAL-2026-0001"}},
+		Advisories: map[string]advisory.Record{
+			"MAL-2026-0001": {
+				ID:      "MAL-2026-0001",
+				Summary: "Malicious code in evil-pkg",
+			},
+		},
+	}
+
+	findings, metrics := BuildFindings(occs, qRes)
+	if len(findings) != 1 {
+		t.Fatalf("expected 1 finding, got %d", len(findings))
+	}
+	if !findings[0].IsMalicious {
+		t.Fatalf("expected IsMalicious=true for MAL-2026-0001")
+	}
+	if findings[0].Severity.Normalized != model.SeverityCritical {
+		t.Fatalf("expected MAL advisory without CVSS to elevate to critical, got %s", findings[0].Severity.Normalized)
+	}
+	if metrics.MaliciousFindings != 1 {
+		t.Fatalf("expected MaliciousFindings=1, got %d", metrics.MaliciousFindings)
+	}
+
+	// Even with fail-on=none, FailOnMalicious=true must fail policy.
+	pol := EvaluatePolicyWithOptions(model.AssessmentComplete, findings, model.CoverageSummary{}, PolicyOptions{
+		FailOn:          "none",
+		FailOnMalicious: true,
+	})
+	if pol != model.PolicyFail {
+		t.Fatalf("expected PolicyFail when FailOnMalicious=true, got %s", pol)
+	}
+}

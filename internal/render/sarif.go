@@ -110,6 +110,15 @@ func FormatSARIF(report model.AssessmentReport) ([]byte, error) {
 		if f.DependencyContext.IsDev != nil {
 			resProps["isDev"] = *f.DependencyContext.IsDev
 		}
+		if f.IsMalicious {
+			resProps["isMalicious"] = true
+		}
+		if f.Reachability != nil {
+			resProps["reachabilityStatus"] = f.Reachability.Status
+			if len(f.Reachability.Evidence) > 0 {
+				resProps["reachabilityEvidence"] = f.Reachability.Evidence
+			}
+		}
 		if f.ThreatIntel != nil {
 			resProps["knownExploited"] = f.ThreatIntel.KnownExploited
 			if f.ThreatIntel.EPSSScore != nil {
@@ -127,6 +136,89 @@ func FormatSARIF(report model.AssessmentReport) ([]byte, error) {
 			Locations:  locs,
 			Properties: resProps,
 		})
+	}
+
+	if report.Licenses != nil && len(report.Licenses.PolicyViolations) > 0 {
+		const licRuleID = "vigil/license-policy"
+		ruleMap[licRuleID] = sarifRule{
+			ID:               licRuleID,
+			Name:             "LicensePolicyViolation",
+			ShortDescription: sarifMessage{Text: "Package license violates configured license policy gate"},
+			Properties: map[string]any{
+				"tags":              []string{"license", "compliance"},
+				"precision":         "high",
+				"security-severity": "7.0",
+			},
+		}
+		for _, v := range report.Licenses.PolicyViolations {
+			locs := make([]sarifLocation, 0, len(v.Projects))
+			for _, proj := range v.Projects {
+				locs = append(locs, sarifLocation{
+					PhysicalLocation: sarifPhysicalLocation{
+						ArtifactLocation: sarifArtifactLocation{URI: proj},
+					},
+				})
+			}
+			reason := v.Reason
+			if reason == "" {
+				reason = fmt.Sprintf("disallowed tier %q", v.Tier)
+			}
+			results = append(results, sarifResult{
+				RuleID: licRuleID,
+				Level:  "error",
+				Message: sarifMessage{
+					Text: fmt.Sprintf("%s package %s@%s has license %q (%s): %s",
+						v.Ecosystem, v.Package, v.ResolvedVersion, v.License, v.Tier, reason),
+				},
+				Locations: locs,
+				Properties: map[string]any{
+					"ecosystem":       string(v.Ecosystem),
+					"package":         v.Package,
+					"resolvedVersion": v.ResolvedVersion,
+					"license":         v.License,
+					"licenseTier":     v.Tier,
+				},
+			})
+		}
+	}
+
+	if len(report.SupplyChainSignals) > 0 {
+		const sigRuleID = "vigil/supply-chain-signal"
+		ruleMap[sigRuleID] = sarifRule{
+			ID:               sigRuleID,
+			Name:             "SupplyChainSignal",
+			ShortDescription: sarifMessage{Text: "Package supply-chain or maintenance health risk signal"},
+			Properties: map[string]any{
+				"tags":              []string{"supply-chain", "security"},
+				"precision":         "medium",
+				"security-severity": "6.0",
+			},
+		}
+		for _, sig := range report.SupplyChainSignals {
+			locs := make([]sarifLocation, 0, len(sig.Projects))
+			for _, proj := range sig.Projects {
+				locs = append(locs, sarifLocation{
+					PhysicalLocation: sarifPhysicalLocation{
+						ArtifactLocation: sarifArtifactLocation{URI: proj},
+					},
+				})
+			}
+			results = append(results, sarifResult{
+				RuleID: sigRuleID,
+				Level:  sarifLevel(sig.Severity),
+				Message: sarifMessage{
+					Text: fmt.Sprintf("[%s] %s package %s@%s: %s",
+						strings.ToUpper(sig.Kind), sig.Ecosystem, sig.Package, sig.ResolvedVersion, sig.Message),
+				},
+				Locations: locs,
+				Properties: map[string]any{
+					"kind":            sig.Kind,
+					"ecosystem":       string(sig.Ecosystem),
+					"package":         sig.Package,
+					"resolvedVersion": sig.ResolvedVersion,
+				},
+			})
+		}
 	}
 
 	ruleIDs := make([]string, 0, len(ruleMap))

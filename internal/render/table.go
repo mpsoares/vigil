@@ -230,6 +230,28 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 		b.WriteByte('\n')
 	}
 
+	if len(report.SupplyChainSignals) > 0 {
+		fmt.Fprintf(&b, "Supply-Chain & Health Signals (%d):\n", len(report.SupplyChainSignals))
+		for _, sig := range report.SupplyChainSignals {
+			extra := ""
+			if sig.SimilarTo != "" {
+				extra = fmt.Sprintf(" (similar to %s)", SanitizeTerminalText(sig.SimilarTo))
+			} else if sig.Alternative != "" {
+				extra = fmt.Sprintf(" (use %s)", SanitizeTerminalText(sig.Alternative))
+			}
+			fmt.Fprintf(&b, "  - [%s/%s] %s %s@%s%s: %s\n",
+				strings.ToUpper(string(sig.Severity)),
+				strings.ToUpper(sig.Kind),
+				SanitizeTerminalText(string(sig.Ecosystem)),
+				SanitizeTerminalText(sig.Package),
+				SanitizeTerminalText(sig.ResolvedVersion),
+				extra,
+				SanitizeTerminalText(sig.Message),
+			)
+		}
+		b.WriteByte('\n')
+	}
+
 	// 7. Shared Notes, Boundary & Scope Disclaimer (printed ONCE instead of per-row!)
 	if report.Metrics.FixableFindings > 0 {
 		fmt.Fprintf(&b, "Remediation Note: Published fixed versions are sourced from OSV affected ranges; upgrade compatibility and transitive resolution are unverified.\n")

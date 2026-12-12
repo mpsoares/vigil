@@ -416,10 +416,12 @@ func TestAcceptance05_CoverageGaps(t *testing.T) {
 	// Malformed JSON
 	mustWrite(t, filepath.Join(root, "malformed-npm", "package.json"), `{"name":"bad"}`)
 	mustWrite(t, filepath.Join(root, "malformed-npm", "package-lock.json"), `{bad json`)
-	// Unsupported inputs
+	// Supported v2.0 inputs (packages.config, yarn.lock) + unsupported npm lockfile v1
 	mustWrite(t, filepath.Join(root, "legacy", "packages.config"), `<packages/>`)
 	mustWrite(t, filepath.Join(root, "yarn-proj", "package.json"), `{"name":"y"}`)
 	mustWrite(t, filepath.Join(root, "yarn-proj", "yarn.lock"), `# yarn`)
+	mustWrite(t, filepath.Join(root, "v1-npm", "package.json"), `{"name":"v1"}`)
+	mustWrite(t, filepath.Join(root, "v1-npm", "package-lock.json"), `{"name":"v1","lockfileVersion":1,"dependencies":{}}`)
 
 	srv, _, _ := startMockOSV(t, mockOSVSpec{
 		batchMatches: map[string][]string{"npm:ok-pkg@1.0.0": {"GHSA-OK-1"}},
@@ -436,7 +438,7 @@ func TestAcceptance05_CoverageGaps(t *testing.T) {
 	if rep.AssessmentStatus != model.AssessmentPartial {
 		t.Errorf("expected partial assessmentStatus, got %s", rep.AssessmentStatus)
 	}
-	if rep.Coverage.Assessed != 1 || rep.Coverage.Unassessed != 1 || rep.Coverage.Failed != 1 || rep.Coverage.Unsupported != 2 {
+	if rep.Coverage.Assessed != 3 || rep.Coverage.Unassessed != 1 || rep.Coverage.Failed != 1 || rep.Coverage.Unsupported != 1 {
 		t.Errorf("unexpected coverage counts: %+v", rep.Coverage)
 	}
 	if len(rep.Coverage.UnresolvedItems) != 1 || rep.Coverage.UnresolvedItems[0].Name != "git-dep" {

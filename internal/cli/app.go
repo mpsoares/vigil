@@ -14,6 +14,8 @@ const helpText = `vigil - Local NuGet and npm dependency vulnerability assessmen
 Usage:
   vigil [target] [options]          Launch interactive TUI (default; auto-enables user cache)
   vigil scan [target] [options]     Run scan (opens TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+  vigil apply-fix [target] [opts]   Apply recommended upgrades to .csproj / Directory.Packages.props / package.json
+  vigil org [options]               Scan multiple repos (local dir / GitHub org / ADO org) into an HTML dashboard + trends
   vigil init [target] [options]     Scaffold a commented .vigil.yaml repository configuration file
   vigil cache <info|clean>          Inspect or clean the local advisory & threat-intel disk cache
   vigil --help | --version
@@ -23,7 +25,8 @@ Arguments:
                                          (*.csproj, package.json). Defaults to '.' (current directory).
 
 Scope & Discovery Options:
-  --ecosystem <all|nuget|npm>            Ecosystems to scan (default: all)
+  --ecosystem <all|nuget|npm|container>  Ecosystems to scan (default: all)
+  --image <tar-or-rootfs>                Repeatable Debian/Alpine container image tarball or rootfs directory to scan via OSV
   --source <list>                        Advisory sources: osv, ghsa, local:<path> (default: osv)
   --enrich <list>                        Threat-intel enrichment: none, kev, epss, all (default: none)
   --exclude-path <glob>                  Repeatable path exclusion glob pattern
@@ -31,6 +34,10 @@ Scope & Discovery Options:
   --exclude-advisory <id>                Repeatable advisory ID/alias exclusion (e.g., GHSA-..., CVE-...)
   --allow-restore                        Permit invoking 'dotnet restore' when project.assets.json is missing
   --licenses                             Opt-in zero-network package license inventory extraction (npm lockfile + local NuGet .nuspec)
+  --typosquat                            Run zero-network typosquatting heuristics against popular npm/NuGet packages
+  --health                               Opt-in NuGet/npm registry health checks (deprecated, unlisted, abandoned packages)
+  --abandoned-months <n>                 Months without a release before flagging abandoned (default: 36; auto-enables --health)
+  --reachability                         Static package import / C# using / PE assembly-reference reachability analysis
   --timeout <seconds>                    HTTP and subprocess timeout in seconds (default: 30)
   --config <path>                        Path to vigil.yaml config file (auto-discovers vigil.yaml / .vigil.yaml in target)
   --cache-dir <path>                     Local disk cache directory for advisories/threat intel (env: VIGIL_CACHE_DIR)
@@ -49,11 +56,12 @@ Filtering Options (Report Triage):
   --exclude-test-projects                Exclude findings that only occur in test projects (*.Tests, *TestClient)
   --quick-wins-only                      Include only Patch/Minor fixable upgrades (low breaking risk)
   --direct-only                          Include only direct dependencies
+  --reachable-only                       Include only findings statically imported in project source/assemblies (auto-enables --reachability)
 
 Output & Presentation Options:
-  --format <table|json|markdown|action-md|html|sarif|csv|cyclonedx-json>
+  --format <table|json|markdown|action-md|pr-comment|html|sarif|csv|cyclonedx-json>
                                          Output format written to stdout or --output (default: table)
-                                         Use 'action-md' (ADO/GitHub checklist) or 'html' (email/ADO) for developer handoff
+                                         Use 'pr-comment' for sticky PR comments, 'action-md'/'html' for developer handoff
   --output <path>                        Write formatted output atomically to <path>
   --split-by <service|package>           Generate one work-item report per service or per package (requires --output-dir)
   --output-dir <dir>                     Directory for --split-by work-item reports + index digest
@@ -75,6 +83,7 @@ Policy & CI Gate Options:
   --fail-on-unknown                      Treat unknown severity findings as policy failures
   --fail-on-fixable-only                 Only fail policy on findings with a published fixed version
   --fail-on-kev                          Fail policy if any finding is in the CISA KEV catalog
+  --fail-on-malicious                    Fail policy if any finding is an OSV malicious package (MAL-*)
   --fail-on-epss <0.0-1.0>               Fail policy if any finding has EPSS score >= threshold
   --ignore-dev-in-policy                 Ignore dev-only findings when evaluating policy failure
   --fail-on-unassessed                   Fail policy if any discovered project is unassessed
@@ -83,6 +92,8 @@ Policy & CI Gate Options:
   --baseline <report.json>               Compare findings against a prior vigil JSON report (new / existing / resolved)
   --fail-on-new-only                     Only fail policy on new findings or existing findings newly added to CISA KEV
   --fail-on-license <tiers>              Fail policy on package license tiers (strong-copyleft,weak-copyleft,unknown,permissive)
+  --allow-license <spdx-list>            Explicit comma-separated SPDX license allow-list (auto-enables --licenses)
+  --deny-license <spdx-list>             Explicit comma-separated SPDX license deny-list (auto-enables --licenses)
 
 General:
   -h, --help                             Display usage information
@@ -108,6 +119,7 @@ type App struct {
 	Stderr      io.Writer
 	ScanHandler ScanHandler
 	TUIHandler  ScanHandler
+	ScanDeps    ScanDependencies
 }
 
 // Run executes the CLI with the given arguments and returns the process exit code.
@@ -117,6 +129,12 @@ func (a *App) Run(ctx context.Context, args []string) int {
 	}
 	if len(args) > 0 && args[0] == "init" {
 		return RunInitCommand(args[1:], a.Stdout, a.Stderr)
+	}
+	if len(args) > 0 && args[0] == "apply-fix" {
+		return RunApplyFixCommand(ctx, args[1:], a.ScanDeps, a.Stdout, a.Stderr)
+	}
+	if len(args) > 0 && args[0] == "org" {
+		return RunOrgCommand(ctx, args[1:], a.ScanDeps, a.Stdout, a.Stderr)
 	}
 
 	opts, err := ParseArgs(args)

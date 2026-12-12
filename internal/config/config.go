@@ -26,6 +26,10 @@ type File struct {
 	CacheDir          string            `yaml:"cache_dir"`
 	CacheTTL          string            `yaml:"cache_ttl"`
 	Baseline          string            `yaml:"baseline"`
+	Typosquat         *bool             `yaml:"typosquat"`
+	Health            *bool             `yaml:"health"`
+	Reachability      *bool             `yaml:"reachability"`
+	AbandonedMonths   *int              `yaml:"abandoned_months"`
 	Filters           FilterConfig      `yaml:"filters"`
 	Policy            PolicyConfig      `yaml:"policy"`
 	Suppressions      []SuppressionRule `yaml:"suppressions"`
@@ -39,6 +43,7 @@ type FilterConfig struct {
 	ExcludeTestProjects *bool    `yaml:"exclude_test_projects"`
 	QuickWinsOnly       *bool    `yaml:"quick_wins_only"`
 	DirectOnly          *bool    `yaml:"direct_only"`
+	ReachableOnly       *bool    `yaml:"reachable_only"`
 	ExcludeOptional     *bool    `yaml:"exclude_optional"`
 	FixableOnly         *bool    `yaml:"fixable_only"`
 	UnfixableOnly       *bool    `yaml:"unfixable_only"`
@@ -54,6 +59,7 @@ type PolicyConfig struct {
 	FailOnUnknown       *bool    `yaml:"fail_on_unknown"`
 	FailOnFixableOnly   *bool    `yaml:"fail_on_fixable_only"`
 	FailOnKEV           *bool    `yaml:"fail_on_kev"`
+	FailOnMalicious     *bool    `yaml:"fail_on_malicious"`
 	FailOnEPSS          *float64 `yaml:"fail_on_epss"`
 	IgnoreDevInPolicy   *bool    `yaml:"ignore_dev_in_policy"`
 	FailOnUnassessed    *bool    `yaml:"fail_on_unassessed"`
@@ -73,16 +79,22 @@ type SuppressionRule struct {
 
 // LicenseConfig configures opt-in package license inventory and policy overrides.
 type LicenseConfig struct {
-	Enabled *bool              `yaml:"enabled"`
-	FailOn  []string           `yaml:"fail_on"`
-	Tiers   map[string]string  `yaml:"tiers"`
-	Allow   []LicenseAllowRule `yaml:"allow"`
+	Enabled       *bool              `yaml:"enabled"`
+	FailOn        []string           `yaml:"fail_on"`
+	AllowTiers    []string           `yaml:"allow_tiers"`
+	DenyTiers     []string           `yaml:"deny_tiers"`
+	AllowLicenses []string           `yaml:"allow_licenses"`
+	DenyLicenses  []string           `yaml:"deny_licenses"`
+	Tiers         map[string]string  `yaml:"tiers"`
+	Allow         []LicenseAllowRule `yaml:"allow"`
 }
 
-// LicenseAllowRule allows a specific package to bypass license tier policy failures.
+// LicenseAllowRule allows a specific package to bypass license tier/SPDX policy failures.
 type LicenseAllowRule struct {
 	Package string `yaml:"package"`
 	Reason  string `yaml:"reason"`
+	Author  string `yaml:"author"`
+	Expires string `yaml:"expires"` // optional YYYY-MM-DD
 }
 
 // DiscoverAndLoad resolves an explicit configPath (if non-empty) or auto-discovers
@@ -179,8 +191,8 @@ func (c *File) Validate() error {
 		return nil
 	}
 	if eco := strings.ToLower(strings.TrimSpace(c.Ecosystem)); eco != "" {
-		if eco != "all" && eco != "nuget" && eco != "npm" {
-			return fmt.Errorf("invalid ecosystem %q (expected all, nuget, or npm)", c.Ecosystem)
+		if eco != "all" && eco != "nuget" && eco != "npm" && eco != "container" {
+			return fmt.Errorf("invalid ecosystem %q (expected all, nuget, npm, or container)", c.Ecosystem)
 		}
 	}
 	for i, rawSrc := range c.Sources {
@@ -237,6 +249,9 @@ func (c *File) Validate() error {
 	}
 	if c.Timeout != nil && *c.Timeout <= 0 {
 		return fmt.Errorf("timeout must be a positive integer, got %d", *c.Timeout)
+	}
+	if c.AbandonedMonths != nil && *c.AbandonedMonths <= 0 {
+		return fmt.Errorf("abandoned_months must be a positive integer, got %d", *c.AbandonedMonths)
 	}
 	if strings.TrimSpace(c.CacheTTL) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(c.CacheTTL))
@@ -309,9 +324,40 @@ func (c *File) Validate() error {
 			}
 		}
 	}
+	for i, rawTier := range c.Licenses.AllowTiers {
+		for _, part := range strings.Split(rawTier, ",") {
+			t := strings.ToLower(strings.TrimSpace(part))
+			if t == "" {
+				continue
+			}
+			switch t {
+			case "permissive", "weak-copyleft", "strong-copyleft", "unknown":
+			default:
+				return fmt.Errorf("licenses.allow_tiers[%d] %q: expected permissive, weak-copyleft, strong-copyleft, or unknown", i, rawTier)
+			}
+		}
+	}
+	for i, rawTier := range c.Licenses.DenyTiers {
+		for _, part := range strings.Split(rawTier, ",") {
+			t := strings.ToLower(strings.TrimSpace(part))
+			if t == "" {
+				continue
+			}
+			switch t {
+			case "permissive", "weak-copyleft", "strong-copyleft", "unknown":
+			default:
+				return fmt.Errorf("licenses.deny_tiers[%d] %q: expected permissive, weak-copyleft, strong-copyleft, or unknown", i, rawTier)
+			}
+		}
+	}
 	for i, al := range c.Licenses.Allow {
 		if strings.TrimSpace(al.Package) == "" {
 			return fmt.Errorf("licenses.allow[%d].package is required", i)
+		}
+		if exp := strings.TrimSpace(al.Expires); exp != "" {
+			if _, err := time.Parse("2006-01-02", exp); err != nil {
+				return fmt.Errorf("licenses.allow[%d].expires %q must use YYYY-MM-DD format", i, al.Expires)
+			}
 		}
 	}
 	for id, tier := range c.Licenses.Tiers {

@@ -22,7 +22,8 @@ type PackageExclusion struct {
 // Options represents parsed and validated CLI options for the scan command.
 type Options struct {
 	Target              string
-	Ecosystem           string   // all | nuget | npm
+	Ecosystem           string   // all | nuget | npm | container
+	Images              []string // container image tarballs or rootfs directories
 	Sources             []string // osv | ghsa | local:<path>
 	Enrichments         []string // kev | epss
 	Format              string   // table | json | markdown | action-md | html | sarif | csv
@@ -33,6 +34,7 @@ type Options struct {
 	FailOnUnknown       bool
 	FailOnFixableOnly   bool
 	FailOnKEV           bool
+	FailOnMalicious     bool
 	FailOnEPSS          float64
 	IgnoreDevInPolicy   bool
 	FailOnUnassessed    bool
@@ -41,7 +43,15 @@ type Options struct {
 	Baseline            string
 	FailOnNewOnly       bool
 	Licenses            bool
+	Typosquat           bool
+	Health              bool
+	Reachability        bool
+	AbandonedMonths     int
 	FailOnLicense       []string
+	AllowLicenses       []string
+	DenyLicenses        []string
+	AllowLicenseTiers   []string
+	DenyLicenseTiers    []string
 
 	Severities          []model.SeverityLevel
 	MinSeverity         model.SeverityLevel
@@ -54,6 +64,7 @@ type Options struct {
 	ExcludeTestProjects bool
 	QuickWinsOnly       bool
 	DirectOnly          bool
+	ReachableOnly       bool
 	ExcludeAdvisories   []string
 
 	GroupBy      string // finding | package | project
@@ -202,10 +213,20 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				v = strings.ToLower(strings.TrimSpace(v))
-				if v != "all" && v != "nuget" && v != "npm" {
-					return opts, fmt.Errorf("invalid --ecosystem %q; expected one of: all, nuget, npm", v)
+				if v != "all" && v != "nuget" && v != "npm" && v != "container" {
+					return opts, fmt.Errorf("invalid --ecosystem %q; expected one of: all, nuget, npm, container", v)
 				}
 				opts.Ecosystem = v
+			case "--image":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				v = strings.TrimSpace(v)
+				if v == "" {
+					return opts, errors.New("--image path cannot be empty")
+				}
+				opts.Images = append(opts.Images, v)
 			case "--source":
 				v, err := nextVal()
 				if err != nil {
@@ -237,7 +258,7 @@ func ParseArgs(args []string) (Options, error) {
 				}
 				v = strings.ToLower(strings.TrimSpace(v))
 				switch v {
-				case "table", "json", "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx":
+				case "table", "json", "markdown", "md", "action-md", "pr-comment", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx":
 					if v == "md" {
 						v = "markdown"
 					}
@@ -247,7 +268,7 @@ func ParseArgs(args []string) (Options, error) {
 					opts.Format = v
 					opts.ExplicitCLIMode = true
 				default:
-					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, action-md, html, sarif, csv, cyclonedx-json", v)
+					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, action-md, pr-comment, html, sarif, csv, cyclonedx-json", v)
 				}
 			case "--output":
 				v, err := nextVal()
@@ -307,6 +328,11 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.FailOnKEV = true
+			case "--fail-on-malicious":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.FailOnMalicious = true
 			case "--fail-on-epss":
 				v, err := nextVal()
 				if err != nil {
@@ -412,6 +438,12 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.DirectOnly = true
+			case "--reachable-only":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.ReachableOnly = true
+				opts.Reachability = true
 			case "--exclude-advisory":
 				v, err := nextVal()
 				if err != nil {
@@ -538,6 +570,32 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.Licenses = true
+			case "--typosquat":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.Typosquat = true
+			case "--health":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.Health = true
+			case "--reachability":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.Reachability = true
+			case "--abandoned-months":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				n, err := strconv.Atoi(strings.TrimSpace(v))
+				if err != nil || n <= 0 {
+					return opts, fmt.Errorf("invalid --abandoned-months %q; expected a positive integer", v)
+				}
+				opts.AbandonedMonths = n
+				opts.Health = true
 			case "--fail-on-license":
 				v, err := nextVal()
 				if err != nil {
@@ -548,6 +606,28 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.FailOnLicense = mergeUniqueStrings(opts.FailOnLicense, tiers)
+				opts.Licenses = true
+			case "--allow-license":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				lics := parseCommaList(v)
+				if len(lics) == 0 {
+					return opts, errors.New("--allow-license requires at least one SPDX license identifier")
+				}
+				opts.AllowLicenses = mergeUniqueStrings(opts.AllowLicenses, lics)
+				opts.Licenses = true
+			case "--deny-license":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				lics := parseCommaList(v)
+				if len(lics) == 0 {
+					return opts, errors.New("--deny-license requires at least one SPDX license identifier")
+				}
+				opts.DenyLicenses = mergeUniqueStrings(opts.DenyLicenses, lics)
 				opts.Licenses = true
 			case "--baseline":
 				v, err := nextVal()
@@ -811,6 +891,17 @@ func parseLicenseTiers(raw string) ([]string, error) {
 	return out, nil
 }
 
+func parseCommaList(raw string) []string {
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func parseMinSeverity(raw string) (model.SeverityLevel, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -878,6 +969,10 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 
 	failOnLic := make([]string, len(o.FailOnLicense))
 	copy(failOnLic, o.FailOnLicense)
+	allowLic := make([]string, len(o.AllowLicenses))
+	copy(allowLic, o.AllowLicenses)
+	denyLic := make([]string, len(o.DenyLicenses))
+	copy(denyLic, o.DenyLicenses)
 
 	cacheTTLStr := ""
 	if o.CacheDir != "" && o.CacheTTL > 0 {
@@ -896,6 +991,7 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		FailOnUnknown:       o.FailOnUnknown,
 		FailOnFixableOnly:   o.FailOnFixableOnly,
 		FailOnKEV:           o.FailOnKEV,
+		FailOnMalicious:     o.FailOnMalicious,
 		FailOnEPSS:          o.FailOnEPSS,
 		IgnoreDevInPolicy:   o.IgnoreDevInPolicy,
 		FailOnUnassessed:    o.FailOnUnassessed,
@@ -904,7 +1000,14 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		Baseline:            o.Baseline,
 		FailOnNewOnly:       o.FailOnNewOnly,
 		Licenses:            o.Licenses,
+		Typosquat:           o.Typosquat,
+		Health:              o.Health,
+		Reachability:        o.Reachability,
+		ReachableOnly:       o.ReachableOnly,
+		AbandonedMonths:     o.AbandonedMonths,
 		FailOnLicense:       failOnLic,
+		AllowLicenses:       allowLic,
+		DenyLicenses:        denyLic,
 		Severities:          sevs,
 		MinSeverity:         string(o.MinSeverity),
 		FixableOnly:         o.FixableOnly,

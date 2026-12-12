@@ -1,6 +1,6 @@
 # Dependency License Inventory
 
-This document records all direct runtime and module dependencies of `vigil` (v1.6.2).
+This document records all direct runtime and module dependencies of `vigil` (v2.0.0).
 
 ## Direct Runtime Dependencies (Compiled into `vigil`)
 

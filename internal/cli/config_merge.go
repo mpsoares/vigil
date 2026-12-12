@@ -112,6 +112,21 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 	if !flagSet("--baseline") && strings.TrimSpace(cfg.Baseline) != "" {
 		o.Baseline = strings.TrimSpace(cfg.Baseline)
 	}
+	if !flagSet("--typosquat") && cfg.Typosquat != nil {
+		o.Typosquat = *cfg.Typosquat
+	}
+	if !flagSet("--health") && cfg.Health != nil {
+		o.Health = *cfg.Health
+	}
+	if !flagSet("--reachability") && cfg.Reachability != nil {
+		o.Reachability = *cfg.Reachability
+	}
+	if !flagSet("--abandoned-months") && cfg.AbandonedMonths != nil && *cfg.AbandonedMonths > 0 {
+		o.AbandonedMonths = *cfg.AbandonedMonths
+		if cfg.Health == nil || *cfg.Health {
+			o.Health = true
+		}
+	}
 
 	// Filter defaults from vigil.yaml (CLI flags always win)
 	f := cfg.Filters
@@ -133,6 +148,12 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 	}
 	if !flagSet("--direct-only") && f.DirectOnly != nil {
 		o.DirectOnly = *f.DirectOnly
+	}
+	if !flagSet("--reachable-only") && f.ReachableOnly != nil {
+		o.ReachableOnly = *f.ReachableOnly
+		if *f.ReachableOnly {
+			o.Reachability = true
+		}
 	}
 	if !flagSet("--exclude-optional") && f.ExcludeOptional != nil {
 		o.ExcludeOptional = *f.ExcludeOptional
@@ -171,6 +192,9 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 	if !flagSet("--fail-on-kev") && p.FailOnKEV != nil {
 		o.FailOnKEV = *p.FailOnKEV
 	}
+	if !flagSet("--fail-on-malicious") && p.FailOnMalicious != nil {
+		o.FailOnMalicious = *p.FailOnMalicious
+	}
 	if !flagSet("--fail-on-epss") && p.FailOnEPSS != nil {
 		o.FailOnEPSS = *p.FailOnEPSS
 	}
@@ -205,8 +229,47 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 			tiers = mergeUniqueStrings(tiers, parsed)
 		}
 		o.FailOnLicense = tiers
-		// Only auto-enable licenses from fail_on if licenses.enabled was not explicitly set to false.
 		if len(tiers) > 0 && (lic.Enabled == nil || *lic.Enabled) {
+			o.Licenses = true
+		}
+	}
+	if len(lic.AllowTiers) > 0 {
+		var tiers []string
+		for _, raw := range lic.AllowTiers {
+			parsed, err := parseLicenseTiers(raw)
+			if err != nil {
+				return fmt.Errorf("config licenses.allow_tiers: %w", err)
+			}
+			tiers = mergeUniqueStrings(tiers, parsed)
+		}
+		o.AllowLicenseTiers = tiers
+		if len(tiers) > 0 && (lic.Enabled == nil || *lic.Enabled) {
+			o.Licenses = true
+		}
+	}
+	if len(lic.DenyTiers) > 0 {
+		var tiers []string
+		for _, raw := range lic.DenyTiers {
+			parsed, err := parseLicenseTiers(raw)
+			if err != nil {
+				return fmt.Errorf("config licenses.deny_tiers: %w", err)
+			}
+			tiers = mergeUniqueStrings(tiers, parsed)
+		}
+		o.DenyLicenseTiers = tiers
+		if len(tiers) > 0 && (lic.Enabled == nil || *lic.Enabled) {
+			o.Licenses = true
+		}
+	}
+	if !flagSet("--allow-license") && len(lic.AllowLicenses) > 0 {
+		o.AllowLicenses = mergeUniqueStrings(nil, lic.AllowLicenses)
+		if lic.Enabled == nil || *lic.Enabled {
+			o.Licenses = true
+		}
+	}
+	if !flagSet("--deny-license") && len(lic.DenyLicenses) > 0 {
+		o.DenyLicenses = mergeUniqueStrings(nil, lic.DenyLicenses)
+		if lic.Enabled == nil || *lic.Enabled {
 			o.Licenses = true
 		}
 	}

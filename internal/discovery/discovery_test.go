@@ -43,7 +43,7 @@ func TestDiscoverAndParse_MixedRepo_Exclusions_And_FaultIsolation(t *testing.T) 
 	writeFile(t, filepath.Join(root, "broken-npm", "package.json"), `{"name":"broken"}`)
 	writeFile(t, filepath.Join(root, "broken-npm", "package-lock.json"), `{not-valid-json`)
 
-	// 6. Unsupported inputs: packages.config, yarn.lock, pnpm-lock.yaml, lockfile v1
+	// 6. Extended ecosystem inputs (packages.config, yarn.lock, pnpm-lock.yaml are now assessed) + unsupported lockfile v1
 	writeFile(t, filepath.Join(root, "legacy-nuget", "packages.config"), `<packages><package id="Foo" version="1.0.0" /></packages>`)
 	writeFile(t, filepath.Join(root, "yarn-app", "package.json"), `{"name":"yarn-app"}`)
 	writeFile(t, filepath.Join(root, "yarn-app", "yarn.lock"), `# yarn lockfile v1`)
@@ -60,8 +60,8 @@ func TestDiscoverAndParse_MixedRepo_Exclusions_And_FaultIsolation(t *testing.T) 
 		t.Fatalf("DiscoverAndParse failed: %v", err)
 	}
 
-	if res.Coverage.Assessed != 2 {
-		t.Errorf("expected 2 assessed projects, got %d (items: %+v)", res.Coverage.Assessed, res.Coverage.Items)
+	if res.Coverage.Assessed != 5 {
+		t.Errorf("expected 5 assessed projects (csproj, npm, packages.config, yarn, pnpm), got %d (items: %+v)", res.Coverage.Assessed, res.Coverage.Items)
 	}
 	if res.Coverage.Excluded != 1 {
 		t.Errorf("expected 1 excluded project, got %d", res.Coverage.Excluded)
@@ -72,14 +72,14 @@ func TestDiscoverAndParse_MixedRepo_Exclusions_And_FaultIsolation(t *testing.T) 
 	if res.Coverage.Failed != 1 {
 		t.Errorf("expected 1 failed project (broken-npm), got %d", res.Coverage.Failed)
 	}
-	if res.Coverage.Unsupported != 4 {
-		t.Errorf("expected 4 unsupported inputs (packages.config, yarn.lock, pnpm-lock.yaml, lockfile v1), got %d (items: %+v)", res.Coverage.Unsupported, res.Coverage.Items)
+	if res.Coverage.Unsupported != 1 {
+		t.Errorf("expected 1 unsupported input (lockfile v1), got %d (items: %+v)", res.Coverage.Unsupported, res.Coverage.Items)
 	}
-	if len(res.Occurrences) != 2 {
-		t.Errorf("expected 2 occurrences (Newtonsoft.Json + lodash), got %d", len(res.Occurrences))
+	if len(res.Occurrences) != 3 {
+		t.Errorf("expected 3 occurrences (Newtonsoft.Json + lodash + Foo), got %d", len(res.Occurrences))
 	}
-	if len(res.AssessedFiles) != 2 {
-		t.Errorf("expected 2 assessed files with SHA-256 hashes, got %d", len(res.AssessedFiles))
+	if len(res.AssessedFiles) != 5 {
+		t.Errorf("expected 5 assessed files with SHA-256 hashes, got %d", len(res.AssessedFiles))
 	}
 	if len(res.OperationalErrors) != 1 {
 		t.Errorf("expected 1 operational error for broken-npm, got %d", len(res.OperationalErrors))

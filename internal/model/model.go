@@ -197,6 +197,7 @@ type EffectiveOptions struct {
 	FailOnUnknown       bool     `json:"failOnUnknown"`
 	FailOnFixableOnly   bool     `json:"failOnFixableOnly,omitempty"`
 	FailOnKEV           bool     `json:"failOnKev,omitempty"`
+	FailOnMalicious     bool     `json:"failOnMalicious,omitempty"`
 	FailOnEPSS          float64  `json:"failOnEpss,omitempty"`
 	IgnoreDevInPolicy   bool     `json:"ignoreDevInPolicy,omitempty"`
 	FailOnUnassessed    bool     `json:"failOnUnassessed,omitempty"`
@@ -205,7 +206,14 @@ type EffectiveOptions struct {
 	Baseline            string   `json:"baseline,omitempty"`
 	FailOnNewOnly       bool     `json:"failOnNewOnly,omitempty"`
 	Licenses            bool     `json:"licenses,omitempty"`
+	Typosquat           bool     `json:"typosquat,omitempty"`
+	Health              bool     `json:"health,omitempty"`
+	AbandonedMonths     int      `json:"abandonedMonths,omitempty"`
+	Reachability        bool     `json:"reachability,omitempty"`
+	ReachableOnly       bool     `json:"reachableOnly,omitempty"`
 	FailOnLicense       []string `json:"failOnLicense,omitempty"`
+	AllowLicenses       []string `json:"allowLicenses,omitempty"`
+	DenyLicenses        []string `json:"denyLicenses,omitempty"`
 	Severities          []string `json:"severities,omitempty"`
 	MinSeverity         string   `json:"minSeverity,omitempty"`
 	FixableOnly         bool     `json:"fixableOnly,omitempty"`
@@ -280,6 +288,9 @@ type Metrics struct {
 	MajorUpgradeFindings    int            `json:"majorUpgradeFindings"`
 	TestOnlyFindings        int            `json:"testOnlyFindings"`
 	KnownExploitedFindings  int            `json:"knownExploitedFindings"`
+	MaliciousFindings       int            `json:"maliciousFindings,omitempty"`
+	ImportedFindings        int            `json:"importedFindings,omitempty"`
+	UnusedDirectFindings    int            `json:"unusedDirectFindings,omitempty"`
 }
 
 // FindingPackage identifies the vulnerable package version.
@@ -357,6 +368,13 @@ type ThreatIntel struct {
 	EPSSDate       string   `json:"epssDate,omitempty"`
 }
 
+// ReachabilityInfo summarizes static package-level import/assembly-reference reachability.
+type ReachabilityInfo struct {
+	Status   string   `json:"status"` // imported | transitive-only | unused-direct | unknown
+	Method   string   `json:"method,omitempty"`
+	Evidence []string `json:"evidence,omitempty"`
+}
+
 // Finding represents a single deduplicated vulnerability finding for a package version.
 type Finding struct {
 	Package           FindingPackage           `json:"package"`
@@ -366,11 +384,13 @@ type Finding struct {
 	Advisory          FindingAdvisory          `json:"advisory"`
 	Severity          SeverityInfo             `json:"severity"`
 	ThreatIntel       *ThreatIntel             `json:"threatIntel,omitempty"`
+	Reachability      *ReachabilityInfo        `json:"reachability,omitempty"`
 	Remediation       []RemediationCandidate   `json:"remediation"`
 	RecommendedFix    string                   `json:"recommendedFix,omitempty"`
 	UpgradeType       string                   `json:"upgradeType,omitempty"` // patch | minor | major
 	IsFixable         bool                     `json:"isFixable"`
 	TestOnly          bool                     `json:"testOnly,omitempty"`
+	IsMalicious       bool                     `json:"isMalicious,omitempty"`
 	BaselineStatus    string                   `json:"baselineStatus,omitempty"` // new | existing
 	NewlyKEV          bool                     `json:"newlyKev,omitempty"`
 	Limitations       []string                 `json:"limitations"`
@@ -438,22 +458,47 @@ type LicenseInventoryItem struct {
 	AllowReason     string            `json:"allowReason,omitempty"`
 }
 
-// LicenseViolation records a package failing the --fail-on-license policy gate.
+// LicenseViolation records a package failing the license policy gate.
 type LicenseViolation struct {
 	Ecosystem       Ecosystem `json:"ecosystem"`
 	Package         string    `json:"package"`
 	ResolvedVersion string    `json:"resolvedVersion"`
 	License         string    `json:"license"`
 	Tier            string    `json:"tier"`
+	Reason          string    `json:"reason,omitempty"`
 	Projects        []string  `json:"projects,omitempty"`
+}
+
+// ExpiredLicenseException records a license allow-list exception whose expiration date has passed.
+type ExpiredLicenseException struct {
+	Package string `json:"package"`
+	Reason  string `json:"reason,omitempty"`
+	Author  string `json:"author,omitempty"`
+	Expires string `json:"expires"`
+	Message string `json:"message"`
 }
 
 // LicenseSummary holds opt-in (--licenses) package license inventory and policy violations.
 type LicenseSummary struct {
-	TotalPackages    int                    `json:"totalPackages"`
-	ByTier           LicenseTierCounts      `json:"byTier"`
-	PolicyViolations []LicenseViolation     `json:"policyViolations,omitempty"`
-	Packages         []LicenseInventoryItem `json:"packages"`
+	TotalPackages     int                       `json:"totalPackages"`
+	ByTier            LicenseTierCounts         `json:"byTier"`
+	PolicyViolations  []LicenseViolation        `json:"policyViolations,omitempty"`
+	ExpiredExceptions []ExpiredLicenseException `json:"expiredExceptions,omitempty"`
+	Packages          []LicenseInventoryItem    `json:"packages"`
+}
+
+// SupplyChainSignal represents a non-CVE package risk signal (typosquat, deprecated, unlisted, abandoned).
+type SupplyChainSignal struct {
+	Kind            string        `json:"kind"` // typosquat | deprecated | unlisted | abandoned
+	Severity        SeverityLevel `json:"severity"`
+	Ecosystem       Ecosystem     `json:"ecosystem"`
+	Package         string        `json:"package"`
+	ResolvedVersion string        `json:"resolvedVersion"`
+	SimilarTo       string        `json:"similarTo,omitempty"`
+	Alternative     string        `json:"alternative,omitempty"`
+	LastPublished   string        `json:"lastPublished,omitempty"`
+	Message         string        `json:"message"`
+	Projects        []string      `json:"projects,omitempty"`
 }
 
 // AssessmentReport is the canonical root output structure for both JSON and Table renderers.
@@ -464,6 +509,7 @@ type AssessmentReport struct {
 	Metrics             Metrics                     `json:"metrics"`
 	Coverage            CoverageSummary             `json:"coverage"`
 	Findings            []Finding                   `json:"findings"`
+	SupplyChainSignals  []SupplyChainSignal         `json:"supplyChainSignals,omitempty"`
 	BaselineSummary     *BaselineSummary            `json:"baselineSummary,omitempty"`
 	Licenses            *LicenseSummary             `json:"licenses,omitempty"`
 	SuppressedFindings  []SuppressedFinding         `json:"suppressedFindings,omitempty"`
