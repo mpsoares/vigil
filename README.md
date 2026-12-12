@@ -3,7 +3,7 @@
 [![CI](https://github.com/mpsoares/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/mpsoares/vigil/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-`vigil` is a cross-platform CLI & interactive TUI tool (Windows and Linux) that inspects local NuGet and npm dependency inventories, queries one or more vulnerability advisory sources ([OSV](https://api.osv.dev/v1), [GitHub Advisory Database](https://api.github.com/advisories), or offline/custom local OSV JSON feeds), optionally enriches matched CVEs with **CISA KEV** and **FIRST EPSS** threat intelligence, and produces deterministic `table`, `json`, `markdown`, `action-md`, `html`, `sarif`, and `csv` results for developers and CI pipelines.
+`vigil` is a cross-platform CLI & interactive TUI tool (Windows and Linux) that inspects local **NuGet** (SDK-style + `packages.config`), **npm**, **Yarn** (v1 & Berry), **pnpm** (v6 & v9), and **Debian/Alpine container image** inventories, queries one or more vulnerability advisory sources ([OSV](https://api.osv.dev/v1), [GitHub Advisory Database](https://api.github.com/advisories), or offline/custom local OSV JSON feeds), enriches matched CVEs with **CISA KEV** and **FIRST EPSS**, detects **OSV MAL-\*** malicious packages, typosquatting, and registry health signals, performs static import/PE assembly reachability analysis, enforces SPDX license gates, applies remediation upgrades (`vigil apply-fix`), scans entire organizations (`vigil org`), and produces deterministic `table`, `json`, `markdown`, `action-md`, `pr-comment`, `html`, `sarif`, `csv`, and `cyclonedx-json` outputs.
 
 > **Interactive Showcase & Printable Pamphlet:** Open [docs/index.html](docs/index.html) (or enable GitHub Pages on `/docs` for `https://mpsoares.github.io/vigil/`) to explore animated usage walkthroughs, TUI screenshots, and a live generated HTML remediation report built from the synthetic [examples/acme-shop](examples/acme-shop) demo repo.
 
@@ -19,8 +19,9 @@
 
 | Ecosystem | Supported Inputs | Unsupported (Explicitly Reported) |
 | --- | --- | --- |
-| **NuGet** | SDK-style `*.csproj` (`PackageReference`, including Central Package Management via `Directory.Packages.props` and custom `BaseIntermediateOutputPath`) paired with `project.assets.json` or `packages.lock.json` | Legacy `packages.config` |
-| **npm** | `package.json` paired with `package-lock.json` or `npm-shrinkwrap.json` (`lockfileVersion` 2 and 3 only), including workspaces, scoped packages, aliases, `devDependencies`, and `optionalDependencies` | `yarn.lock`, `pnpm-lock.yaml`, npm `lockfileVersion` 1 |
+| **NuGet** | SDK-style `*.csproj` (`PackageReference`, Central Package Management via `Directory.Packages.props`, custom `BaseIntermediateOutputPath`) paired with `project.assets.json` or `packages.lock.json`, plus legacy `packages.config` | Legacy non-SDK `.csproj` without `PackageReference` or `packages.config` |
+| **npm / Yarn / pnpm** | `package.json` paired with `package-lock.json` or `npm-shrinkwrap.json` (`lockfileVersion` 2 and 3), `yarn.lock` (Classic v1 & Berry v2–v4), and `pnpm-lock.yaml` (v6 & v9), including workspaces, scoped packages, aliases, `devDependencies`, and `optionalDependencies` | npm `lockfileVersion` 1 |
+| **Containers (Debian & Alpine)** | Exported Docker/OCI image tarballs or extracted rootfs directories via `--image <path>` (reads `/var/lib/dpkg/status` for `Debian:<ver>` and `/lib/apk/db/installed` for `Alpine:v<major.minor>`) | — |
 
 ## Building
 
@@ -39,6 +40,8 @@ $env:GOOS="linux"; $env:GOARCH="amd64"; go build -o vigil ./cmd/vigil
 ```text
 vigil [target] [options]          # Launch interactive TUI (default; auto-enables user cache)
 vigil scan [target] [options]     # Scan (TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+vigil apply-fix [target] [opts]   # Apply recommended upgrades to .csproj / Directory.Packages.props / package.json
+vigil org [options]               # Scan multiple repos (local dir, GitHub org, ADO org) into an HTML dashboard + trends
 vigil init [target] [options]     # Scaffold a commented .vigil.yaml repository config
 vigil cache <info|clean>          # Inspect or clean the local advisory & threat-intel disk cache
 vigil --help | --version
@@ -103,6 +106,21 @@ Key TUI controls inside the Results Explorer:
 
 # Combine OSV + GitHub Advisory Database (optional GITHUB_TOKEN env var for higher rate limits)
 .\vigil.exe scan . --no-tui --source osv,ghsa --enrich kev,epss
+
+# Static import/PE assembly reachability, typosquatting, and opt-in registry health checks
+.\vigil.exe scan . --no-tui --reachability --typosquat --health --fail-on-malicious
+
+# Scan a Debian or Alpine container image tarball (zero Docker daemon required)
+.\vigil.exe scan . --no-tui --image ./my-app-image.tar --format json
+
+# Preview and apply quick-win NuGet/npm upgrades on a new git branch with dotnet build verification
+.\vigil.exe apply-fix . --quick-wins-only --pin-transitive --create-branch fix/security-updates --verify --rollback-on-failure
+
+# Scan an entire GitHub or Azure DevOps org (or local repos directory) with trend history
+.\vigil.exe org --repos-dir C:\git --output-dir ./org-dashboard --history-dir ./org-history --fail-on high
+
+# Emit a sticky PR comment Markdown report (used by action.yml and ci/azure-devops/)
+.\vigil.exe scan . --no-tui --format pr-comment --output pr-comment.md
 ```
 
 ### Options
@@ -110,7 +128,8 @@ Key TUI controls inside the Results Explorer:
 #### Scope & Discovery
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--ecosystem <all\|nuget\|npm>` | `all` | Ecosystems to scan |
+| `--ecosystem <all\|nuget\|npm\|container>` | `all` | Ecosystems to scan |
+| `--image <tar-or-rootfs>` | _(none)_ | Repeatable Debian/Alpine container image tarball or rootfs directory to scan via OSV |
 | `--source <list>` | `osv` | Advisory sources (`osv`, `ghsa`, `local:<path>`) — comma-separated or repeatable |
 | `--enrich <list>` | `none` | Threat-intelligence enrichment (`none`, `kev`, `epss`, `all`) |
 | `--exclude-path <glob>` | _(none)_ | Repeatable path exclusion glob (recorded in coverage summary) |
@@ -118,6 +137,10 @@ Key TUI controls inside the Results Explorer:
 | `--exclude-advisory <id>` | _(none)_ | Repeatable advisory ID/alias exclusion (`GHSA-...`, `CVE-...`) |
 | `--allow-restore` | `false` | Permit invoking `dotnet restore` when `project.assets.json` is missing |
 | `--licenses` | `false` | Opt-in zero-network package license inventory extraction (npm lockfile + local NuGet `.nuspec`) |
+| `--typosquat` | `false` | Run zero-network typosquatting heuristics against popular npm/NuGet packages |
+| `--health` | `false` | Opt-in NuGet/npm registry health checks (deprecated, unlisted, abandoned packages) |
+| `--abandoned-months <n>` | `36` | Months since last release before flagging abandoned (auto-enables `--health`) |
+| `--reachability` | `false` | Static JS/TS import graph and C# `using` / compiled `.NET` PE assembly-reference reachability |
 | `--timeout <seconds>` | `30` | HTTP and subprocess timeout in seconds |
 | `--config <path>` | _(auto-discovers `vigil.yaml` / `.vigil.yaml`)_ | Repository configuration file for scan/policy defaults and expiring vulnerability suppressions (CLI flags always take precedence) |
 | `--cache-dir <path>` | _(TUI: OS user cache; CLI/CI: opt-in / `VIGIL_CACHE_DIR`)_ | Local disk cache directory for advisory and threat-intel responses (zero writes inside scanned repo) |
@@ -138,11 +161,12 @@ Key TUI controls inside the Results Explorer:
 | `--exclude-test-projects` | `false` | Exclude findings appearing only in test projects (`*.Tests`, `*TestClient`) |
 | `--quick-wins-only` | `false` | Show only Patch/Minor fixable upgrades (low breaking-change risk) |
 | `--direct-only` | `false` | Show only direct dependencies |
+| `--reachable-only` | `false` | Show only findings statically imported in source or compiled assemblies (auto-enables `--reachability`) |
 
 #### Output & Presentation
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format <table\|json\|markdown\|action-md\|html\|sarif\|csv\|cyclonedx-json>` | `table` | Output format (`action-md` = ADO/GitHub checklist, `html` = email/ADO HTML, `cyclonedx-json` = CycloneDX 1.5 SBOM) |
+| `--format <table\|json\|markdown\|action-md\|pr-comment\|html\|sarif\|csv\|cyclonedx-json>` | `table` | Output format (`pr-comment` = sticky PR Markdown, `action-md` = ADO/GitHub checklist, `html` = email/ADO HTML, `cyclonedx-json` = CycloneDX 1.5 SBOM) |
 | `--output <path>` | _(stdout)_ | Write formatted output atomically to `<path>` |
 | `--split-by <service\|package>` | _(none)_ | Generate one focused work-item file per service or package (requires `--output-dir`) |
 | `--output-dir <dir>` | _(none)_ | Output directory for `--split-by` work items + `index.md`/`index.html` digest |
@@ -162,6 +186,7 @@ Key TUI controls inside the Results Explorer:
 | `--fail-on-unknown` | `false` | Treat `unknown` severity findings as policy failures |
 | `--fail-on-fixable-only` | `false` | Only fail policy on findings that have a published fixed upgrade version |
 | `--fail-on-kev` | `false` | Fail policy if any finding is on the CISA KEV catalog (auto-enables `--enrich kev`) |
+| `--fail-on-malicious` | `false` | Fail policy if any finding is an OSV malicious package (`MAL-*`) |
 | `--fail-on-epss <0.0-1.0>` | `0` | Fail policy if any finding has FIRST EPSS score ≥ threshold (auto-enables `--enrich epss`) |
 | `--ignore-dev-in-policy` | `false` | Ignore dev-only findings when evaluating policy failure |
 | `--fail-on-unassessed` | `false` | Fail policy if any discovered project is unassessed |
@@ -170,6 +195,13 @@ Key TUI controls inside the Results Explorer:
 | `--baseline <report.json>` | _(none)_ | Compare findings against a previous `vigil` JSON report (`new`, `existing`, `resolved`) |
 | `--fail-on-new-only` | `false` | Only fail CI on `new` findings or `existing` findings newly added to CISA KEV (requires `--baseline`) |
 | `--fail-on-license <tiers>` | _(none)_ | Fail policy on package license tiers (`strong-copyleft`, `weak-copyleft`, `unknown`, `permissive`; auto-enables `--licenses`) |
+| `--allow-license <spdx>` | _(none)_ | Explicit comma-separated SPDX license allow-list (auto-enables `--licenses`) |
+| `--deny-license <spdx>` | _(none)_ | Explicit comma-separated SPDX license deny-list (auto-enables `--licenses`) |
+
+### CI Integrations & Container Image
+- **GitHub Action:** Reference `mpsoares/vigil@v2.0.0` via the root [action.yml](action.yml) to run scans, post/update sticky PR comments (`<!-- vigil-pr-comment -->`), and upload SARIF 2.1.0 to GitHub Code Scanning.
+- **Azure DevOps Task:** Package and install [ci/azure-devops](ci/azure-devops/vss-extension.json) for native `CodeAnalysisLogs` SARIF upload and sticky ADO Pull Request comment threads.
+- **Container Image:** Multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image built from [Dockerfile](Dockerfile) and published to `ghcr.io/mpsoares/vigil` with CycloneDX SBOM and GitHub build-provenance attestations.
 
 ### Exit Codes
 

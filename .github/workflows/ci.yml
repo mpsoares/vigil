@@ -34,12 +34,29 @@ jobs:
       - name: Run unit and acceptance tests
         run: go test -count=1 -v ./...
 
+      - name: Set up Python for packaging tests
+        if: runner.os == 'Linux'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Test distribution contracts
+        if: runner.os == 'Linux'
+        run: |
+          if [ -d packaging ]; then
+            python -m unittest discover -s packaging -p 'test_*.py' -v
+          fi
+
       - name: Build binary (Linux)
         if: runner.os == 'Linux'
         run: |
           go build -trimpath -ldflags="-s -w" -o vigil ./cmd/vigil
           ./vigil --version
           ./vigil --help > /dev/null
+
+      - name: Verify container image build (Linux)
+        if: runner.os == 'Linux'
+        run: docker build --file Dockerfile -t vigil:ci .
 
       - name: Build binary (Windows)
         if: runner.os == 'Windows'

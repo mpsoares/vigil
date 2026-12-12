@@ -31,6 +31,7 @@ type FilterOptions struct {
 	ExcludeTestProjects bool
 	QuickWinsOnly       bool
 	DirectOnly          bool
+	ReachableOnly       bool
 }
 
 // IsTestProject detects common .NET and npm test project/harness paths so developer reports
@@ -248,6 +249,9 @@ func FilterFindings(findings []model.Finding, opts FilterOptions) []model.Findin
 		if opts.DirectOnly && f.DependencyContext.Relationship != model.DepDirect {
 			continue
 		}
+		if opts.ReachableOnly && (f.Reachability == nil || f.Reachability.Status != "imported") {
+			continue
+		}
 		out = append(out, f)
 	}
 	return out
@@ -411,6 +415,17 @@ func ComputeMetrics(findings []model.Finding, totalBeforeFilter int) model.Metri
 		if f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
 			m.KnownExploitedFindings++
 		}
+		if f.IsMalicious {
+			m.MaliciousFindings++
+		}
+		if f.Reachability != nil {
+			switch f.Reachability.Status {
+			case "imported":
+				m.ImportedFindings++
+			case "unused-direct":
+				m.UnusedDirectFindings++
+			}
+		}
 	}
 
 	m.UniqueAdvisories = len(uniqueAdvisories)
@@ -490,6 +505,15 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 			}
 		}
 
+		isMalicious := isMaliciousCluster(cl)
+		sev := cl.Severity
+		if isMalicious && sev.Normalized == model.SeverityUnknown {
+			sev.Normalized = model.SeverityCritical
+			if sev.Source == "" {
+				sev.Source = "OSV Malicious Package (MAL)"
+			}
+		}
+
 		findings = append(findings, model.Finding{
 			Package: model.FindingPackage{
 				Ecosystem:       fk.coord.Ecosystem,
@@ -503,12 +527,13 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 			DependencyContext: depCtx,
 			DependencyPath:    depPath,
 			Advisory:          cl.Advisory,
-			Severity:          cl.Severity,
+			Severity:          sev,
 			Remediation:       remediation,
 			RecommendedFix:    recommendedFix,
 			UpgradeType:       upgradeType,
 			IsFixable:         isFixable,
 			TestOnly:          testOnly,
+			IsMalicious:       isMalicious,
 			Limitations:       limitations,
 		})
 	}
@@ -516,6 +541,21 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 	SortFindings(findings, "cvss")
 	metrics := ComputeMetrics(findings, len(findings))
 	return findings, metrics
+}
+
+func isMaliciousCluster(cl *mergedCluster) bool {
+	if cl == nil {
+		return false
+	}
+	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(cl.Advisory.ID)), "MAL-") {
+		return true
+	}
+	for _, al := range cl.Advisory.Aliases {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(al)), "MAL-") {
+			return true
+		}
+	}
+	return false
 }
 
 func buildEquivalenceClusters(advisories map[string]advisory.Record) map[string]*mergedCluster {

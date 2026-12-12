@@ -15,8 +15,10 @@ import (
 	"github.com/mpsoares/vigil/internal/discovery"
 	"github.com/mpsoares/vigil/internal/engine"
 	"github.com/mpsoares/vigil/internal/enrich"
+	"github.com/mpsoares/vigil/internal/health"
 	"github.com/mpsoares/vigil/internal/license"
 	"github.com/mpsoares/vigil/internal/model"
+	"github.com/mpsoares/vigil/internal/reachability"
 	"github.com/mpsoares/vigil/internal/render"
 	"github.com/mpsoares/vigil/internal/restore"
 	"github.com/mpsoares/vigil/internal/version"
@@ -185,6 +187,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	discRes, discErr := discovery.DiscoverAndParse(ctx, discovery.Options{
 		Target:          opts.Target,
 		Ecosystem:       opts.Ecosystem,
+		Images:          opts.Images,
 		ExcludePaths:    opts.ExcludePaths,
 		AllowRestore:    opts.AllowRestore,
 		IncludeLicenses: opts.Licenses,
@@ -226,7 +229,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		return ScanOutcome{Report: report, AllActiveFindings: []model.Finding{}, TargetError: discErr}
 	}
 
-	// Classify opt-in package licenses (zero network calls) when --licenses / --fail-on-license is active.
+	// Classify opt-in package licenses (zero network calls) when --licenses / license policy gates are active.
 	if opts.Licenses {
 		var tierOverrides map[string]string
 		var allowRules []config.LicenseAllowRule
@@ -235,9 +238,33 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 			allowRules = opts.Config.Licenses.Allow
 		}
 		ignoreDevLic := opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly)
-		annotated, licSummary := license.BuildInventory(discRes.Occurrences, opts.FailOnLicense, ignoreDevLic, tierOverrides, allowRules)
+		annotated, licSummary := license.BuildInventoryWithPolicy(discRes.Occurrences, license.PolicyOptions{
+			FailOnTiers:   opts.FailOnLicense,
+			AllowTiers:    opts.AllowLicenseTiers,
+			DenyTiers:     opts.DenyLicenseTiers,
+			AllowLicenses: opts.AllowLicenses,
+			DenyLicenses:  opts.DenyLicenses,
+			IgnoreDev:     ignoreDevLic,
+			Overrides:     tierOverrides,
+			AllowRules:    allowRules,
+			Now:           nowFn(),
+		})
 		discRes.Occurrences = annotated
 		report.Licenses = licSummary
+	}
+
+	// Optional supply-chain signals: zero-network typosquat heuristics & opt-in registry health checks.
+	if opts.Typosquat {
+		report.SupplyChainSignals = append(report.SupplyChainSignals, health.DetectTyposquats(discRes.Occurrences)...)
+	}
+	if opts.Health {
+		hc := health.NewChecker(time.Duration(opts.TimeoutSeconds)*time.Second, opts.AbandonedMonths, cacheStore, verboseLog)
+		hc.Clock = nowFn
+		hSigs, hErrs := hc.Check(ctx, discRes.Occurrences)
+		report.SupplyChainSignals = append(report.SupplyChainSignals, hSigs...)
+		if len(hErrs) > 0 {
+			report.OperationalErrors = append(report.OperationalErrors, hErrs...)
+		}
 	}
 
 	// Apply --exclude-package rules (excluded from OSV queries, retained in coverage summary)
@@ -332,6 +359,11 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		report.BaselineSummary = baseSum
 	}
 
+	// Optional static package-level import & compiled PE assembly reference reachability analysis
+	if opts.Reachability {
+		activeFindings = reachability.Analyze(discRes.RootDir, activeFindings)
+	}
+
 	filteredFindings := engine.FilterFindings(activeFindings, engine.FilterOptions{
 		Severities:          opts.Severities,
 		MinSeverity:         opts.MinSeverity,
@@ -344,6 +376,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		ExcludeTestProjects: opts.ExcludeTestProjects,
 		QuickWinsOnly:       opts.QuickWinsOnly,
 		DirectOnly:          opts.DirectOnly,
+		ReachableOnly:       opts.ReachableOnly,
 	})
 	engine.SortFindings(filteredFindings, opts.Sort)
 
@@ -369,6 +402,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		FailOnUnknown:     opts.FailOnUnknown,
 		FailOnFixableOnly: opts.FailOnFixableOnly,
 		FailOnKEV:         opts.FailOnKEV,
+		FailOnMalicious:   opts.FailOnMalicious,
 		FailOnEPSS:        opts.FailOnEPSS,
 		IgnoreDevInPolicy: opts.IgnoreDevInPolicy,
 		FailOnUnassessed:  opts.FailOnUnassessed,
@@ -408,6 +442,11 @@ func NewDefaultScanHandler(deps ScanDependencies) ScanHandler {
 		for _, exp := range outcome.Report.ExpiredSuppressions {
 			fmt.Fprintf(stderr, "warning: %s\n", exp.Message)
 		}
+		if outcome.Report.Licenses != nil {
+			for _, exp := range outcome.Report.Licenses.ExpiredExceptions {
+				fmt.Fprintf(stderr, "warning: %s\n", exp.Message)
+			}
+		}
 		return emitAndExit(outcome, opts, stdout, stderr)
 	}
 }
@@ -443,6 +482,8 @@ func emitAndExit(outcome ScanOutcome, opts Options, stdout, stderr io.Writer) in
 		formatted, err = render.FormatJSON(report)
 	case "action-md":
 		formatted = render.FormatActionMarkdown(report)
+	case "pr-comment":
+		formatted = render.FormatPRComment(report)
 	case "html":
 		formatted = render.FormatHTML(report)
 	case "markdown":

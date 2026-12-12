@@ -1,0 +1,176 @@
+name: "vigil Dependency Security Assessment"
+description: "Scan NuGet, npm, Yarn, pnpm, and container dependencies with OSV/GHSA, CISA KEV/EPSS, license gates, sticky PR comments, and SARIF upload."
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Target directory or manifest path to scan"
+    required: false
+    default: "."
+  version:
+    description: "vigil release tag to download (e.g., v2.0.0) or 'source' to build from this action repo"
+    required: false
+    default: "source"
+  fail-on:
+    description: "Severity policy threshold (low|medium|high|critical|none)"
+    required: false
+    default: "high"
+  min-severity:
+    description: "Minimum severity to report (low|medium|high|critical)"
+    required: false
+    default: ""
+  enrich:
+    description: "Threat-intel enrichers (none|kev|epss|all)"
+    required: false
+    default: "none"
+  baseline:
+    description: "Optional baseline vigil JSON report path"
+    required: false
+    default: ""
+  fail-on-new-only:
+    description: "Fail only on new or newly-KEV findings when baseline is set"
+    required: false
+    default: "false"
+  licenses:
+    description: "Enable zero-network license inventory extraction"
+    required: false
+    default: "false"
+  fail-on-license:
+    description: "Disallowed license tiers (comma-separated)"
+    required: false
+    default: ""
+  reachability:
+    description: "Enable static package-level import/reference reachability analysis"
+    required: false
+    default: "false"
+  typosquat:
+    description: "Enable zero-network typosquatting heuristics"
+    required: false
+    default: "false"
+  extra-args:
+    description: "Additional CLI arguments passed to vigil scan"
+    required: false
+    default: ""
+  post-pr-comment:
+    description: "Post or update a sticky PR comment on pull_request events"
+    required: false
+    default: "true"
+  upload-sarif:
+    description: "Upload SARIF 2.1.0 report to GitHub Code Scanning"
+    required: false
+    default: "true"
+  github-token:
+    description: "GitHub token used for PR comments and optional GHSA API rate limits"
+    required: false
+    default: "${{ github.token }}"
+
+outputs:
+  exit-code:
+    description: "Exit code returned by vigil (0=pass, 1=policy fail, 2=operational error)"
+    value: ${{ steps.run-vigil.outputs.exit-code }}
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 report"
+    value: ${{ steps.run-vigil.outputs.sarif-file }}
+  pr-comment-file:
+    description: "Path to generated PR comment Markdown file"
+    value: ${{ steps.run-vigil.outputs.pr-comment-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Go (when building from source)
+      if: inputs.version == 'source'
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: true
+
+    - name: Install vigil binary
+      id: install
+      shell: bash
+      run: |
+        set -euo pipefail
+        BIN_DIR="${RUNNER_TEMP}/vigil-bin"
+        mkdir -p "${BIN_DIR}"
+        if [ "${{ inputs.version }}" = "source" ]; then
+          (cd "${{ github.action_path }}" && go build -trimpath -ldflags="-s -w" -o "${BIN_DIR}/vigil" ./cmd/vigil)
+        else
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            x86_64|amd64) GOARCH="amd64" ;;
+            aarch64|arm64) GOARCH="arm64" ;;
+            *) echo "Unsupported arch: $ARCH"; exit 2 ;;
+          esac
+          URL="https://github.com/mpsoares/vigil/releases/download/${{ inputs.version }}/vigil_${{ inputs.version }}_linux_${GOARCH}.tar.gz"
+          curl -fsSL "$URL" -o "${RUNNER_TEMP}/vigil.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/vigil.tar.gz" -C "${BIN_DIR}"
+        fi
+        chmod +x "${BIN_DIR}/vigil"
+        echo "bin=${BIN_DIR}/vigil" >> "$GITHUB_OUTPUT"
+
+    - name: Run vigil assessment
+      id: run-vigil
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: |
+        set +e
+        VIGIL="${{ steps.install.outputs.bin }}"
+        OUT_DIR="${RUNNER_TEMP}/vigil-out"
+        mkdir -p "${OUT_DIR}"
+
+        ARGS=(scan "${{ inputs.target }}" --no-tui --fail-on "${{ inputs.fail-on }}" --enrich "${{ inputs.enrich }}")
+        [ -n "${{ inputs.min-severity }}" ] && ARGS+=(--min-severity "${{ inputs.min-severity }}")
+        [ -n "${{ inputs.baseline }}" ] && ARGS+=(--baseline "${{ inputs.baseline }}")
+        [ "${{ inputs.fail-on-new-only }}" = "true" ] && ARGS+=(--fail-on-new-only)
+        [ "${{ inputs.licenses }}" = "true" ] && ARGS+=(--licenses)
+        [ -n "${{ inputs.fail-on-license }}" ] && ARGS+=(--fail-on-license "${{ inputs.fail-on-license }}")
+        [ "${{ inputs.reachability }}" = "true" ] && ARGS+=(--reachability)
+        [ "${{ inputs.typosquat }}" = "true" ] && ARGS+=(--typosquat)
+        if [ -n "${{ inputs.extra-args }}" ]; then
+          # shellcheck disable=SC2206
+          EXTRA=(${{ inputs.extra-args }})
+          ARGS+=("${EXTRA[@]}")
+        fi
+
+        "${VIGIL}" "${ARGS[@]}" --format sarif --output "${OUT_DIR}/vigil.sarif"
+        EXIT_CODE=$?
+        "${VIGIL}" "${ARGS[@]}" --format pr-comment --output "${OUT_DIR}/vigil-pr.md" || true
+
+        echo "exit-code=${EXIT_CODE}" >> "$GITHUB_OUTPUT"
+        echo "sarif-file=${OUT_DIR}/vigil.sarif" >> "$GITHUB_OUTPUT"
+        echo "pr-comment-file=${OUT_DIR}/vigil-pr.md" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Upload SARIF to GitHub Code Scanning
+      if: inputs.upload-sarif == 'true' && hashFiles(steps.run-vigil.outputs.sarif-file) != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.run-vigil.outputs.sarif-file }}
+
+    - name: Post or update sticky PR comment
+      if: inputs.post-pr-comment == 'true' && github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        github-token: ${{ inputs.github-token }}
+        script: |
+          const fs = require('fs');
+          const file = `${{ steps.run-vigil.outputs.pr-comment-file }}`;
+          if (!fs.existsSync(file)) return;
+          const body = fs.readFileSync(file, 'utf8');
+          const marker = '<!-- vigil-pr-comment -->';
+          const { owner, repo } = context.repo;
+          const issue_number = context.issue.number;
+          const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+          const existing = comments.find(c => c.body && c.body.includes(marker));
+          if (existing) {
+            await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+          } else {
+            await github.rest.issues.createComment({ owner, repo, issue_number, body });
+          }
+
+    - name: Enforce vigil exit code
+      shell: bash
+      run: exit "${{ steps.run-vigil.outputs.exit-code }}"

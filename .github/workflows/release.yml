@@ -8,6 +8,9 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+  packages: write
 
 jobs:
   release:
@@ -28,6 +31,14 @@ jobs:
         run: |
           go vet ./...
           go test -count=1 ./...
+
+      - name: Check release tag matches binary version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Expected stable vX.Y.Z tag'; exit 1; }
+          test "$(go run ./cmd/vigil --version)" = "vigil ${GITHUB_REF_NAME#v}"
 
       - name: Cross-compile release archives
         shell: bash
@@ -55,7 +66,7 @@ jobs:
             echo "Building ${goos}/${goarch}..."
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
               go build -trimpath -ldflags="-s -w" -o "${stage}/${bin}" ./cmd/vigil
-            cp LICENSE README.md "${stage}/"
+            cp LICENSE LICENSES.md README.md "${stage}/"
 
             out_name="vigil_${VERSION}_${goos}_${goarch}.${archive}"
             if [ "$archive" = "zip" ]; then
@@ -66,12 +77,123 @@ jobs:
             rm -rf "$stage"
           done
 
+          # Generate CycloneDX 1.5 SBOM for the vigil Go module itself
+          python3 - "${VERSION}" <<'PY' > "dist/vigil_${VERSION}.cdx.json"
+          import json, subprocess, sys, datetime
+          ver = sys.argv[1].lstrip("v")
+          raw = subprocess.check_output(["go", "list", "-m", "-json", "all"], text=True)
+          dec, idx, mods = json.JSONDecoder(), 0, []
+          while idx < len(raw):
+              while idx < len(raw) and raw[idx].isspace():
+                  idx += 1
+              if idx >= len(raw):
+                  break
+              obj, idx = dec.raw_decode(raw, idx)
+              mods.append(obj)
+          comps = []
+          for m in mods:
+              if m.get("Main") or not m.get("Version"):
+                  continue
+              p = m["Path"]
+              v = m["Version"]
+              purl = f"pkg:golang/{p}@{v}"
+              comps.append({"type": "library", "bom-ref": purl, "name": p, "version": v, "purl": purl})
+          bom = {
+              "bomFormat": "CycloneDX",
+              "specVersion": "1.5",
+              "version": 1,
+              "metadata": {
+                  "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "component": {"type": "application", "name": "vigil", "version": ver}
+              },
+              "components": comps
+          }
+          print(json.dumps(bom, indent=2))
+          PY
+
           (cd dist && sha256sum vigil_* > checksums.txt)
           ls -lh dist/
+
+      - name: Attest build provenance for release archives
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/vigil_*'
+
+      - name: Attest CycloneDX SBOM for release archives
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: 'dist/vigil_*.zip,dist/vigil_*.tar.gz'
+          sbom-path: 'dist/vigil_${{ github.ref_name }}.cdx.json'
+
+      - name: Retain archives for manual build runs
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist/*
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
           files: dist/*
+
+  container:
+    name: Publish Multi-Arch Container Image (GHCR)
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Build and push multi-arch container image
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: true
+
+      - name: Attest container image provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

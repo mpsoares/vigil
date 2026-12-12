@@ -22,7 +22,8 @@ type RestoreFunc func(ctx context.Context, csprojPath string) error
 // Options configures project discovery and inventory parsing.
 type Options struct {
 	Target          string
-	Ecosystem       string // all | nuget | npm
+	Ecosystem       string // all | nuget | npm | container
+	Images          []string
 	ExcludePaths    []string
 	AllowRestore    bool
 	IncludeLicenses bool
@@ -73,12 +74,14 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 
 	includeNuGet := opts.Ecosystem == "all" || opts.Ecosystem == "nuget"
 	includeNPM := opts.Ecosystem == "all" || opts.Ecosystem == "npm"
+	includeContainer := opts.Ecosystem == "container"
 
 	var csprojFiles []string
 	var pkgJSONFiles []string
 	var packagesConfigFiles []string
 	var yarnLockFiles []string
 	var pnpmLockFiles []string
+	var dockerFiles []string
 
 	if !st.IsDir() {
 		res.RootDir = filepath.Dir(absTarget)
@@ -149,6 +152,10 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 				if includeNPM {
 					pnpmLockFiles = append(pnpmLockFiles, path)
 				}
+			case lowerName == "dockerfile" || strings.HasPrefix(lowerName, "dockerfile.") || lowerName == "containerfile":
+				if includeContainer {
+					dockerFiles = append(dockerFiles, path)
+				}
 			}
 			return nil
 		})
@@ -163,7 +170,7 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 	sort.Strings(yarnLockFiles)
 	sort.Strings(pnpmLockFiles)
 
-	// Track directories containing unsupported lockfiles/manifests
+	// Process legacy NuGet packages.config inventories (supported in v2.0)
 	packagesConfigDirs := make(map[string]string)
 	for _, p := range packagesConfigFiles {
 		rel := inventory.DisplayPath(res.RootDir, p)
@@ -176,18 +183,44 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			})
 			continue
 		}
+		parsed, parseErr := inventory.ParsePackagesConfig(p, rel, rel)
+		if parseErr != nil {
+			addCoverage(&res.Coverage, model.CoverageItem{
+				ProjectPath:   rel,
+				InventoryPath: rel,
+				Ecosystem:     string(model.EcosystemNuGet),
+				Status:        model.CoverageFailed,
+				Reason:        parseErr.Error(),
+			})
+			res.OperationalErrors = append(res.OperationalErrors, model.OperationalError{
+				Code:    "NUGET_PACKAGES_CONFIG_PARSE_ERROR",
+				Scope:   rel,
+				Message: parseErr.Error(),
+			})
+			continue
+		}
 		packagesConfigDirs[filepath.Dir(p)] = p
+		res.AssessedFiles = append(res.AssessedFiles, parsed.InventoryFile)
+		res.Occurrences = append(res.Occurrences, parsed.Occurrences...)
+		res.Coverage.UnresolvedItems = append(res.Coverage.UnresolvedItems, parsed.Unresolved...)
 		addCoverage(&res.Coverage, model.CoverageItem{
 			ProjectPath:   rel,
 			InventoryPath: rel,
 			Ecosystem:     string(model.EcosystemNuGet),
-			Status:        model.CoverageUnsupported,
-			Reason:        "legacy NuGet packages.config is not supported in V1",
+			Status:        model.CoverageAssessed,
+			Reason:        "assessed via legacy NuGet packages.config",
 		})
 	}
 
-	unsupportedNPMDirs := make(map[string]bool)
+	// Track standalone yarn.lock / pnpm-lock.yaml directories (paired with package.json when present)
+	pkgJSONDirs := make(map[string]bool, len(pkgJSONFiles))
+	for _, p := range pkgJSONFiles {
+		pkgJSONDirs[filepath.Dir(p)] = true
+	}
 	for _, p := range yarnLockFiles {
+		if pkgJSONDirs[filepath.Dir(p)] {
+			continue
+		}
 		rel := inventory.DisplayPath(res.RootDir, p)
 		if pat := matchExcludePath(opts.ExcludePaths, rel); pat != "" {
 			addCoverage(&res.Coverage, model.CoverageItem{
@@ -198,16 +231,37 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			})
 			continue
 		}
-		unsupportedNPMDirs[filepath.Dir(p)] = true
+		parsed, parseErr := inventory.ParseYarnLock(p, "", rel, rel)
+		if parseErr != nil {
+			addCoverage(&res.Coverage, model.CoverageItem{
+				ProjectPath:   rel,
+				InventoryPath: rel,
+				Ecosystem:     string(model.EcosystemNPM),
+				Status:        model.CoverageFailed,
+				Reason:        parseErr.Error(),
+			})
+			res.OperationalErrors = append(res.OperationalErrors, model.OperationalError{
+				Code:    "YARN_LOCK_PARSE_ERROR",
+				Scope:   rel,
+				Message: parseErr.Error(),
+			})
+			continue
+		}
+		res.AssessedFiles = append(res.AssessedFiles, parsed.InventoryFile)
+		res.Occurrences = append(res.Occurrences, parsed.Occurrences...)
+		res.Coverage.UnresolvedItems = append(res.Coverage.UnresolvedItems, parsed.Unresolved...)
 		addCoverage(&res.Coverage, model.CoverageItem{
 			ProjectPath:   rel,
 			InventoryPath: rel,
 			Ecosystem:     string(model.EcosystemNPM),
-			Status:        model.CoverageUnsupported,
-			Reason:        "yarn.lock is not supported in V1",
+			Status:        model.CoverageAssessed,
+			Reason:        "assessed via yarn.lock",
 		})
 	}
 	for _, p := range pnpmLockFiles {
+		if pkgJSONDirs[filepath.Dir(p)] {
+			continue
+		}
 		rel := inventory.DisplayPath(res.RootDir, p)
 		if pat := matchExcludePath(opts.ExcludePaths, rel); pat != "" {
 			addCoverage(&res.Coverage, model.CoverageItem{
@@ -218,13 +272,31 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			})
 			continue
 		}
-		unsupportedNPMDirs[filepath.Dir(p)] = true
+		parsed, parseErr := inventory.ParsePnpmLock(p, rel, rel)
+		if parseErr != nil {
+			addCoverage(&res.Coverage, model.CoverageItem{
+				ProjectPath:   rel,
+				InventoryPath: rel,
+				Ecosystem:     string(model.EcosystemNPM),
+				Status:        model.CoverageFailed,
+				Reason:        parseErr.Error(),
+			})
+			res.OperationalErrors = append(res.OperationalErrors, model.OperationalError{
+				Code:    "PNPM_LOCK_PARSE_ERROR",
+				Scope:   rel,
+				Message: parseErr.Error(),
+			})
+			continue
+		}
+		res.AssessedFiles = append(res.AssessedFiles, parsed.InventoryFile)
+		res.Occurrences = append(res.Occurrences, parsed.Occurrences...)
+		res.Coverage.UnresolvedItems = append(res.Coverage.UnresolvedItems, parsed.Unresolved...)
 		addCoverage(&res.Coverage, model.CoverageItem{
 			ProjectPath:   rel,
 			InventoryPath: rel,
 			Ecosystem:     string(model.EcosystemNPM),
-			Status:        model.CoverageUnsupported,
-			Reason:        "pnpm-lock.yaml is not supported in V1",
+			Status:        model.CoverageAssessed,
+			Reason:        "assessed via pnpm-lock.yaml",
 		})
 	}
 
@@ -262,15 +334,15 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			assetsPath := inventory.ResolveProjectAssetsPath(info)
 			lockPath := inventory.ResolvePackagesLockPath(info)
 			if !fileExists(assetsPath) && lockPath == "" {
-				reason := "legacy non-SDK .csproj without PackageReference is not supported (requires SDK-style or PackageReference)"
 				if _, hasPkgCfg := packagesConfigDirs[info.ProjectDir]; hasPkgCfg {
-					reason = "legacy non-SDK .csproj using packages.config is not supported"
+					// Already assessed via sibling packages.config
+					continue
 				}
 				addCoverage(&res.Coverage, model.CoverageItem{
 					ProjectPath: relProj,
 					Ecosystem:   string(model.EcosystemNuGet),
 					Status:      model.CoverageUnsupported,
-					Reason:      reason,
+					Reason:      "legacy non-SDK .csproj without PackageReference or packages.config is not supported",
 				})
 				continue
 			}
@@ -414,6 +486,8 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 		dir := filepath.Dir(pkgJSON)
 		shrinkwrap := filepath.Join(dir, "npm-shrinkwrap.json")
 		pkgLock := filepath.Join(dir, "package-lock.json")
+		yarnLock := filepath.Join(dir, "yarn.lock")
+		pnpmLock := filepath.Join(dir, "pnpm-lock.yaml")
 
 		var lockPath, lockKind string
 		switch {
@@ -423,6 +497,12 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 		case fileExists(pkgLock):
 			lockPath = pkgLock
 			lockKind = "package-lock.json"
+		case fileExists(pnpmLock):
+			lockPath = pnpmLock
+			lockKind = "pnpm-lock.yaml"
+		case fileExists(yarnLock):
+			lockPath = yarnLock
+			lockKind = "yarn.lock"
 		}
 
 		if lockPath == "" {
@@ -431,22 +511,27 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			if coveredWorkspaceDirs[cleanDir] {
 				continue
 			}
-			// If this directory already has yarn.lock or pnpm-lock.yaml, it was already flagged unsupported.
-			if unsupportedNPMDirs[dir] {
-				continue
-			}
 			addCoverage(&res.Coverage, model.CoverageItem{
 				ProjectPath:  relProj,
 				Ecosystem:    string(model.EcosystemNPM),
 				Status:       model.CoverageUnassessed,
-				Reason:       "missing package-lock.json or npm-shrinkwrap.json",
-				Instructions: fmt.Sprintf("Run 'npm install --package-lock-only' in the directory containing %q to generate package-lock.json (lockfileVersion 2 or 3).", relProj),
+				Reason:       "missing package-lock.json, npm-shrinkwrap.json, yarn.lock, or pnpm-lock.yaml",
+				Instructions: fmt.Sprintf("Run 'npm install --package-lock-only' (or yarn/pnpm install) in the directory containing %q to generate a supported lockfile.", relProj),
 			})
 			continue
 		}
 
 		relLock := inventory.DisplayPath(res.RootDir, lockPath)
-		parsed, parseErr := inventory.ParseNPMLockfileWithOptions(lockPath, pkgJSON, relProj, relLock, lockKind, opts.IncludeLicenses)
+		var parsed inventory.NPMParseResult
+		var parseErr error
+		switch lockKind {
+		case "pnpm-lock.yaml":
+			parsed, parseErr = inventory.ParsePnpmLock(lockPath, relProj, relLock)
+		case "yarn.lock":
+			parsed, parseErr = inventory.ParseYarnLock(lockPath, pkgJSON, relProj, relLock)
+		default:
+			parsed, parseErr = inventory.ParseNPMLockfileWithOptions(lockPath, pkgJSON, relProj, relLock, lockKind, opts.IncludeLicenses)
+		}
 		if parseErr != nil {
 			if errors.Is(parseErr, inventory.ErrUnsupportedNPMLockfile) {
 				addCoverage(&res.Coverage, model.CoverageItem{
@@ -485,6 +570,51 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 			InventoryPath: relLock,
 			Ecosystem:     string(model.EcosystemNPM),
 			Status:        model.CoverageAssessed,
+		})
+	}
+
+	// Process explicit container image tarballs / extracted rootfs paths (--image)
+	for _, imgPath := range opts.Images {
+		cRes, cErr := inventory.ParseContainerImage(imgPath)
+		if cErr != nil {
+			addCoverage(&res.Coverage, model.CoverageItem{
+				ProjectPath: imgPath,
+				Ecosystem:   "container",
+				Status:      model.CoverageFailed,
+				Reason:      cErr.Error(),
+			})
+			res.OperationalErrors = append(res.OperationalErrors, model.OperationalError{
+				Code:    "CONTAINER_IMAGE_PARSE_ERROR",
+				Scope:   imgPath,
+				Message: cErr.Error(),
+			})
+			continue
+		}
+		res.AssessedFiles = append(res.AssessedFiles, cRes.InventoryFile)
+		res.Occurrences = append(res.Occurrences, cRes.Occurrences...)
+		addCoverage(&res.Coverage, model.CoverageItem{
+			ProjectPath:   imgPath,
+			InventoryPath: cRes.InventoryFile.Path,
+			Ecosystem:     string(cRes.Ecosystem),
+			Status:        model.CoverageAssessed,
+			Reason:        fmt.Sprintf("assessed %d OS packages from %s", len(cRes.Occurrences), cRes.Distro),
+		})
+	}
+
+	// Report Dockerfiles when explicitly scanning --ecosystem container
+	for _, df := range dockerFiles {
+		relDF := inventory.DisplayPath(res.RootDir, df)
+		bases, _ := inventory.InspectDockerfileBaseImages(df)
+		reason := "Dockerfile base image requires exported tarball/rootfs for OS package DB inspection"
+		if len(bases) > 0 {
+			reason = fmt.Sprintf("Dockerfile FROM %s requires exported image tarball for Debian/Alpine OS package DB inspection", strings.Join(bases, ", "))
+		}
+		addCoverage(&res.Coverage, model.CoverageItem{
+			ProjectPath:  relDF,
+			Ecosystem:    "container",
+			Status:       model.CoverageUnassessed,
+			Reason:       reason,
+			Instructions: "Export the built image (`docker save <image> -o image.tar`) and run `vigil scan --image image.tar`.",
 		})
 	}
 

@@ -85,6 +85,13 @@ func BuildPURL(eco model.Ecosystem, name, version string) string {
 		}
 		return fmt.Sprintf("pkg:npm/%s@%s", url.PathEscape(trimmed), verEsc)
 	default:
+		ecoStr := string(eco)
+		if strings.HasPrefix(strings.ToLower(ecoStr), "debian") {
+			return fmt.Sprintf("pkg:deb/debian/%s@%s", url.PathEscape(strings.TrimSpace(name)), verEsc)
+		}
+		if strings.HasPrefix(strings.ToLower(ecoStr), "alpine") {
+			return fmt.Sprintf("pkg:apk/alpine/%s@%s", url.PathEscape(strings.TrimSpace(name)), verEsc)
+		}
 		return fmt.Sprintf("pkg:generic/%s@%s", url.PathEscape(strings.TrimSpace(name)), verEsc)
 	}
 }
@@ -98,17 +105,18 @@ func FormatCycloneDX(report model.AssessmentReport, occurrences []model.PackageO
 	}
 
 	type compAgg struct {
-		eco      model.Ecosystem
-		name     string
-		version  string
-		purl     string
-		direct   bool
-		allOpt   bool
-		hasOpt   bool
-		allDev   bool
-		hasDev   bool
-		license  string
-		childSet map[string]bool
+		eco         model.Ecosystem
+		name        string
+		version     string
+		purl        string
+		direct      bool
+		allOpt      bool
+		hasOpt      bool
+		allDev      bool
+		hasDev      bool
+		license     string
+		licenseTier string
+		childSet    map[string]bool
 	}
 
 	byRef := make(map[string]*compAgg)
@@ -152,6 +160,9 @@ func FormatCycloneDX(report model.AssessmentReport, occurrences []model.PackageO
 		if agg.license == "" && strings.TrimSpace(occ.License) != "" {
 			agg.license = strings.TrimSpace(occ.License)
 		}
+		if agg.licenseTier == "" && strings.TrimSpace(occ.LicenseTier) != "" {
+			agg.licenseTier = strings.TrimSpace(occ.LicenseTier)
+		}
 
 		key := string(occ.Ecosystem) + "|" + strings.ToLower(occ.Name) + "@" + occ.ResolvedVersion
 		refLookup[key] = purl
@@ -187,6 +198,9 @@ func FormatCycloneDX(report model.AssessmentReport, occurrences []model.PackageO
 		}
 		if agg.hasDev {
 			props = append(props, cdxProperty{Name: "vigil:dev", Value: fmt.Sprintf("%t", agg.allDev)})
+		}
+		if agg.licenseTier != "" {
+			props = append(props, cdxProperty{Name: "vigil:licenseTier", Value: agg.licenseTier})
 		}
 
 		var licenses []cdxLicenseChoice

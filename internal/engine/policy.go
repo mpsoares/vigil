@@ -12,6 +12,7 @@ type PolicyOptions struct {
 	FailOnUnknown     bool
 	FailOnFixableOnly bool
 	FailOnKEV         bool
+	FailOnMalicious   bool
 	FailOnEPSS        float64 // 0..1; 0 disables EPSS policy gate
 	IgnoreDevInPolicy bool
 	FailOnUnassessed  bool
@@ -73,6 +74,9 @@ func EvaluatePolicyWithOptions(assessmentStatus model.AssessmentStatus, findings
 		}
 		if opts.IgnoreDevInPolicy && f.DependencyContext.IsDev != nil && *f.DependencyContext.IsDev {
 			continue
+		}
+		if opts.FailOnMalicious && f.IsMalicious {
+			return model.PolicyFail
 		}
 		if opts.FailOnKEV && f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
 			return model.PolicyFail

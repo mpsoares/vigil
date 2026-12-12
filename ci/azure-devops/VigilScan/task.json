@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Microsoft/azure-pipelines-task-lib/master/tasks.schema.json",
+  "id": "9f56d4a0-8e34-4a2b-9d18-2c7198c0c102",
+  "name": "VigilScan",
+  "friendlyName": "vigil Dependency Security Scan",
+  "description": "Run vigil vulnerability, license, and supply-chain assessment with native SARIF upload and sticky PR comments.",
+  "category": "Utility",
+  "author": "mpsoares",
+  "version": { "Major": 2, "Minor": 0, "Patch": 0 },
+  "instanceNameFormat": "vigil scan $(target)",
+  "inputs": [
+    { "name": "target", "type": "filePath", "label": "Target Path", "defaultValue": "$(Build.SourcesDirectory)", "required": true },
+    { "name": "vigilPath", "type": "string", "label": "vigil Executable Path", "defaultValue": "vigil", "required": false },
+    { "name": "failOn", "type": "pickList", "label": "Fail On Severity", "defaultValue": "high", "options": { "none": "none", "low": "low", "medium": "medium", "high": "high", "critical": "critical" } },
+    { "name": "minSeverity", "type": "string", "label": "Minimum Severity Filter", "defaultValue": "", "required": false },
+    { "name": "enrich", "type": "string", "label": "Threat-Intel Enrichers", "defaultValue": "none", "required": false },
+    { "name": "extraArgs", "type": "string", "label": "Extra CLI Arguments", "defaultValue": "", "required": false },
+    { "name": "publishSarif", "type": "boolean", "label": "Publish SARIF to CodeAnalysisLogs", "defaultValue": "true" },
+    { "name": "postPrComment", "type": "boolean", "label": "Post Sticky PR Comment Thread", "defaultValue": "true" }
+  ],
+  "execution": {
+    "PowerShell3": {
+      "target": "run.ps1",
+      "platforms": ["windows", "linux"]
+    }
+  }
+}
