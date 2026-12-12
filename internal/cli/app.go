@@ -12,8 +12,10 @@ import (
 const helpText = `vigil - Local NuGet and npm dependency vulnerability assessment CLI
 
 Usage:
-  vigil [target] [options]          Launch interactive TUI (default)
+  vigil [target] [options]          Launch interactive TUI (default; auto-enables user cache)
   vigil scan [target] [options]     Run scan (opens TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+  vigil init [target] [options]     Scaffold a commented .vigil.yaml repository configuration file
+  vigil cache <info|clean>          Inspect or clean the local advisory & threat-intel disk cache
   vigil --help | --version
 
 Arguments:
@@ -33,6 +35,7 @@ Scope & Discovery Options:
   --config <path>                        Path to vigil.yaml config file (auto-discovers vigil.yaml / .vigil.yaml in target)
   --cache-dir <path>                     Local disk cache directory for advisories/threat intel (env: VIGIL_CACHE_DIR)
   --cache-ttl <duration>                 Local cache entry TTL (default: 6h; e.g., 30m, 12h)
+  --no-cache                             Disable local disk caching (overrides VIGIL_CACHE_DIR, vigil.yaml, and TUI default; env: VIGIL_NO_CACHE=1)
 
 Filtering Options (Report Triage):
   --severity <list>                      Comma-separated severities to include (critical,high,medium,low,unknown)
@@ -109,6 +112,13 @@ type App struct {
 
 // Run executes the CLI with the given arguments and returns the process exit code.
 func (a *App) Run(ctx context.Context, args []string) int {
+	if len(args) > 0 && args[0] == "cache" {
+		return RunCacheCommand(args[1:], a.Stdout, a.Stderr)
+	}
+	if len(args) > 0 && args[0] == "init" {
+		return RunInitCommand(args[1:], a.Stdout, a.Stderr)
+	}
+
 	opts, err := ParseArgs(args)
 	if err != nil {
 		fmt.Fprintf(a.Stderr, "error: %s\n", err.Error())

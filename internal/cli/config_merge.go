@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mpsoares/vigil/internal/config"
+	"github.com/mpsoares/vigil/internal/model"
 )
 
 // ApplyConfig merges repository vigil.yaml settings into Options while preserving
@@ -50,11 +51,15 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 	if !flagSet("--enrich") && len(cfg.Enrich) > 0 {
 		var parsed []string
 		for _, raw := range cfg.Enrich {
-			p, err := parseEnrichments(raw)
+			p, cleared, err := parseEnrichments(raw)
 			if err != nil {
 				return fmt.Errorf("config enrich: %w", err)
 			}
-			parsed = mergeUniqueStrings(parsed, p)
+			if cleared {
+				parsed = p
+			} else {
+				parsed = mergeUniqueStrings(parsed, p)
+			}
 		}
 		o.Enrichments = parsed
 	}
@@ -93,7 +98,7 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 	if !flagSet("--timeout") && cfg.Timeout != nil && *cfg.Timeout > 0 {
 		o.TimeoutSeconds = *cfg.Timeout
 	}
-	if !flagSet("--cache-dir") && o.CacheDir == "" && strings.TrimSpace(cfg.CacheDir) != "" {
+	if !flagSet("--cache-dir", "--no-cache") && !o.NoCache && o.CacheDir == "" && strings.TrimSpace(cfg.CacheDir) != "" {
 		o.CacheDir = strings.TrimSpace(cfg.CacheDir)
 	}
 	if !flagSet("--cache-ttl") && strings.TrimSpace(cfg.CacheTTL) != "" {
@@ -103,6 +108,54 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 		}
 		o.CacheTTL = d
 	}
+
+	if !flagSet("--baseline") && strings.TrimSpace(cfg.Baseline) != "" {
+		o.Baseline = strings.TrimSpace(cfg.Baseline)
+	}
+
+	// Filter defaults from vigil.yaml (CLI flags always win)
+	f := cfg.Filters
+	if !flagSet("--min-severity") && strings.TrimSpace(f.MinSeverity) != "" {
+		ms, err := parseMinSeverity(f.MinSeverity)
+		if err != nil {
+			return fmt.Errorf("config filters.min_severity: %w", err)
+		}
+		o.MinSeverity = ms
+	}
+	if !flagSet("--prod-only", "--exclude-dev") && f.ProdOnly != nil {
+		o.ProdOnly = *f.ProdOnly
+	}
+	if !flagSet("--exclude-test-projects") && f.ExcludeTestProjects != nil {
+		o.ExcludeTestProjects = *f.ExcludeTestProjects
+	}
+	if !flagSet("--quick-wins-only") && f.QuickWinsOnly != nil {
+		o.QuickWinsOnly = *f.QuickWinsOnly
+	}
+	if !flagSet("--direct-only") && f.DirectOnly != nil {
+		o.DirectOnly = *f.DirectOnly
+	}
+	if !flagSet("--exclude-optional") && f.ExcludeOptional != nil {
+		o.ExcludeOptional = *f.ExcludeOptional
+	}
+	if !flagSet("--fixable-only") && f.FixableOnly != nil {
+		o.FixableOnly = *f.FixableOnly
+	}
+	if !flagSet("--unfixable-only") && f.UnfixableOnly != nil {
+		o.UnfixableOnly = *f.UnfixableOnly
+	}
+	if !flagSet("--kev-only") && f.KEVOnly != nil {
+		o.KEVOnly = *f.KEVOnly
+	}
+	if !flagSet("--min-epss") && f.MinEPSS != nil {
+		o.MinEPSS = *f.MinEPSS
+	}
+	if !flagSet("--group-by") && strings.TrimSpace(f.GroupBy) != "" {
+		o.GroupBy = strings.ToLower(strings.TrimSpace(f.GroupBy))
+	}
+	if !flagSet("--sort") && strings.TrimSpace(f.Sort) != "" {
+		o.Sort = strings.ToLower(strings.TrimSpace(f.Sort))
+	}
+	_ = model.SeverityHigh // ensure model import stays cleanly referenced
 
 	// Policy defaults from vigil.yaml (CLI flags always win)
 	p := cfg.Policy
@@ -152,7 +205,8 @@ func (o *Options) ApplyConfig(cfg *config.File, cfgPath string) error {
 			tiers = mergeUniqueStrings(tiers, parsed)
 		}
 		o.FailOnLicense = tiers
-		if len(tiers) > 0 {
+		// Only auto-enable licenses from fail_on if licenses.enabled was not explicitly set to false.
+		if len(tiers) > 0 && (lic.Enabled == nil || *lic.Enabled) {
 			o.Licenses = true
 		}
 	}

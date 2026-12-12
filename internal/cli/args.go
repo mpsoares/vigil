@@ -70,6 +70,7 @@ type Options struct {
 	ConfigPath      string
 	CacheDir        string
 	CacheTTL        time.Duration
+	NoCache         bool
 	NoColor         bool
 	Verbose         bool
 
@@ -88,6 +89,11 @@ type Options struct {
 
 // ParseArgs parses command-line arguments (excluding argv[0]).
 func ParseArgs(args []string) (Options, error) {
+	noCacheEnv := isTruthyEnv(os.Getenv("VIGIL_NO_CACHE"))
+	defaultCacheDir := ""
+	if !noCacheEnv {
+		defaultCacheDir = strings.TrimSpace(os.Getenv("VIGIL_CACHE_DIR"))
+	}
 	opts := Options{
 		Target:            ".",
 		Ecosystem:         "all",
@@ -101,8 +107,9 @@ func ParseArgs(args []string) (Options, error) {
 		ShowCoverage:      "summary",
 		MaxWidth:          140,
 		TimeoutSeconds:    30,
-		CacheDir:          strings.TrimSpace(os.Getenv("VIGIL_CACHE_DIR")),
+		CacheDir:          defaultCacheDir,
 		CacheTTL:          6 * time.Hour,
+		NoCache:           noCacheEnv,
 		ExcludePaths:      []string{},
 		ExcludePackages:   []PackageExclusion{},
 		ExcludeAdvisories: []string{},
@@ -214,11 +221,15 @@ func ParseArgs(args []string) (Options, error) {
 				if err != nil {
 					return opts, err
 				}
-				parsed, err := parseEnrichments(v)
+				parsed, cleared, err := parseEnrichments(v)
 				if err != nil {
 					return opts, err
 				}
-				opts.Enrichments = mergeUniqueStrings(opts.Enrichments, parsed)
+				if cleared {
+					opts.Enrichments = parsed
+				} else {
+					opts.Enrichments = mergeUniqueStrings(opts.Enrichments, parsed)
+				}
 			case "--format":
 				v, err := nextVal()
 				if err != nil {
@@ -567,6 +578,15 @@ func ParseArgs(args []string) (Options, error) {
 					return opts, err
 				}
 				opts.CacheDir = strings.TrimSpace(v)
+				if opts.CacheDir != "" {
+					opts.NoCache = false
+				}
+			case "--no-cache":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.NoCache = true
+				opts.CacheDir = ""
 			case "--cache-ttl":
 				v, err := nextVal()
 				if err != nil {
@@ -622,9 +642,6 @@ func ParseArgs(args []string) (Options, error) {
 	if explicitTUI && opts.NoTUI {
 		return opts, errors.New("--tui and --no-tui cannot be used together")
 	}
-	if opts.FailOnNewOnly && strings.TrimSpace(opts.Baseline) == "" {
-		return opts, errors.New("--fail-on-new-only requires --baseline <report.json>")
-	}
 	if opts.SplitBy != "" && opts.OutputDir == "" {
 		return opts, errors.New("--split-by requires --output-dir <dir>")
 	}
@@ -643,6 +660,15 @@ func ParseArgs(args []string) (Options, error) {
 	}
 
 	return opts, nil
+}
+
+func isTruthyEnv(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 func hasFormatFlag(args []string) bool {
@@ -691,9 +717,10 @@ func parseSources(raw string) ([]string, error) {
 	return out, nil
 }
 
-func parseEnrichments(raw string) ([]string, error) {
+func parseEnrichments(raw string) ([]string, bool, error) {
 	parts := strings.Split(raw, ",")
 	var out []string
+	cleared := false
 	for _, p := range parts {
 		v := strings.ToLower(strings.TrimSpace(p))
 		if v == "" {
@@ -701,7 +728,8 @@ func parseEnrichments(raw string) ([]string, error) {
 		}
 		switch v {
 		case "none":
-			return []string{}, nil
+			out = []string{}
+			cleared = true
 		case "kev":
 			out = append(out, "kev")
 		case "epss":
@@ -709,10 +737,10 @@ func parseEnrichments(raw string) ([]string, error) {
 		case "all":
 			out = append(out, "kev", "epss")
 		default:
-			return nil, fmt.Errorf("invalid --enrich %q; expected comma-separated list of: none, kev, epss, all", v)
+			return nil, false, fmt.Errorf("invalid --enrich %q; expected comma-separated list of: none, kev, epss, all", v)
 		}
 	}
-	return out, nil
+	return mergeUniqueStrings(nil, out), cleared, nil
 }
 
 func mergeUniqueStrings(base, extra []string) []string {

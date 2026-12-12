@@ -41,7 +41,7 @@ func readNuGetNuspecLicense(packageFolders []string, libPath, pkgName, resolvedV
 	}
 
 	for _, folder := range packageFolders {
-		pkgDir := filepath.Join(folder, filepath.FromSlash(relDir))
+		pkgDir := filepath.Join(folder, filepath.FromSlash(strings.ReplaceAll(relDir, "\\", "/")))
 		nuspecPath := filepath.Join(pkgDir, lowerName+".nuspec")
 		raw, err := os.ReadFile(nuspecPath)
 		if err != nil {

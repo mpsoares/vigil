@@ -41,6 +41,7 @@ type ScanOutcome struct {
 	Report            model.AssessmentReport
 	AllActiveFindings []model.Finding
 	Occurrences       []model.PackageOccurrence
+	Warnings          []string
 	TargetError       error
 }
 
@@ -58,7 +59,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	scanTS := model.NewUTCString(nowFn())
 
 	// Discover and apply repository vigil.yaml / .vigil.yaml (or explicit --config)
-	cfg, cfgPath, cfgErr := config.DiscoverAndLoad(opts.Target, opts.ConfigPath)
+	cfg, cfgPath, cfgWarnings, cfgErr := config.DiscoverAndLoadWithWarnings(opts.Target, opts.ConfigPath)
 	if cfgErr == nil && cfg != nil {
 		cfgErr = opts.ApplyConfig(cfg, cfgPath)
 	}
@@ -143,20 +144,26 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	}
 
 	var cacheStore *cache.Store
-	if strings.TrimSpace(opts.CacheDir) != "" {
+	if !opts.NoCache && strings.TrimSpace(opts.CacheDir) != "" {
 		cacheStore = cache.New(opts.CacheDir, opts.CacheTTL)
 		cacheStore.Clock = nowFn
 		verboseLog("local disk cache enabled (dir=%s, ttl=%s)", cacheStore.Dir, cacheStore.TTL)
+		defer func() {
+			gcRes := cacheStore.MaybeGC()
+			if gcRes.RemovedEntries > 0 || gcRes.RemovedTemp > 0 {
+				verboseLog("local disk cache GC: removed %d entries, %d temp files (%d bytes)", gcRes.RemovedEntries, gcRes.RemovedTemp, gcRes.FreedBytes)
+			}
+		}()
 	}
 
 	var provider advisory.AdvisoryProvider
 	if deps.ProviderFactory != nil {
 		provider = deps.ProviderFactory(opts, verboseLog)
+		if cacheStore != nil && !isLocalOnlySources(opts.Sources) {
+			provider = advisory.NewCachedProvider(provider, cacheStore, verboseLog)
+		}
 	} else {
-		provider = buildDefaultProvider(opts, nowFn, verboseLog)
-	}
-	if cacheStore != nil && !isLocalOnlySources(opts.Sources) {
-		provider = advisory.NewCachedProvider(provider, cacheStore, verboseLog)
+		provider = buildDefaultProvider(opts, cacheStore, nowFn, verboseLog)
 	}
 
 	var restoreFn discovery.RestoreFunc
@@ -301,13 +308,15 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	var enrichers []enrich.Enricher
 	if deps.EnricherFactory != nil {
 		enrichers = deps.EnricherFactory(opts, verboseLog)
+		for i, enr := range enrichers {
+			if cacheStore != nil {
+				enrichers[i] = enrich.NewCachedEnricher(enr, cacheStore, verboseLog)
+			}
+		}
 	} else {
-		enrichers = buildDefaultEnrichers(opts, verboseLog)
+		enrichers = buildDefaultEnrichers(opts, cacheStore, verboseLog)
 	}
 	for _, enr := range enrichers {
-		if cacheStore != nil {
-			enr = enrich.NewCachedEnricher(enr, cacheStore, verboseLog)
-		}
 		report.Metadata.EnrichmentSources = append(report.Metadata.EnrichmentSources, enr.Name())
 		enriched, enrErrs := enr.Enrich(ctx, activeFindings)
 		activeFindings = enriched
@@ -374,6 +383,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		Report:            report,
 		AllActiveFindings: activeFindings,
 		Occurrences:       discRes.Occurrences,
+		Warnings:          cfgWarnings,
 	}
 }
 
@@ -387,8 +397,16 @@ func NewDefaultScanHandler(deps ScanDependencies) ScanHandler {
 		}
 
 		outcome := ExecuteScan(ctx, opts, deps, verboseLog)
+		for _, w := range outcome.Warnings {
+			fmt.Fprintf(stderr, "warning: %s\n", w)
+		}
 		if outcome.TargetError != nil {
+			// Fail fast on pre-scan configuration/baseline/target errors without overwriting --output.
 			fmt.Fprintf(stderr, "error: %s\n", outcome.TargetError.Error())
+			return model.ExitOperationalError
+		}
+		for _, exp := range outcome.Report.ExpiredSuppressions {
+			fmt.Fprintf(stderr, "warning: %s\n", exp.Message)
 		}
 		return emitAndExit(outcome, opts, stdout, stderr)
 	}
@@ -461,7 +479,7 @@ func emitAndExit(outcome ScanOutcome, opts Options, stdout, stderr io.Writer) in
 	return model.ComputeExitCode(report.AssessmentStatus, report.PolicyStatus)
 }
 
-func buildDefaultProvider(opts Options, nowFn func() time.Time, verboseLog func(string, ...any)) advisory.AdvisoryProvider {
+func buildDefaultProvider(opts Options, cacheStore *cache.Store, nowFn func() time.Time, verboseLog func(string, ...any)) advisory.AdvisoryProvider {
 	timeout := time.Duration(opts.TimeoutSeconds) * time.Second
 	sources := opts.Sources
 	if len(sources) == 0 {
@@ -474,12 +492,13 @@ func buildDefaultProvider(opts Options, nowFn func() time.Time, verboseLog func(
 		case lower == "osv":
 			p := advisory.NewOSVProvider(timeout, verboseLog)
 			p.Clock = nowFn
-			providers = append(providers, p)
+			providers = append(providers, advisory.NewCachedProvider(p, cacheStore, verboseLog))
 		case lower == "ghsa":
 			p := advisory.NewGHSAProvider(timeout, verboseLog)
 			p.Clock = nowFn
-			providers = append(providers, p)
+			providers = append(providers, advisory.NewCachedProvider(p, cacheStore, verboseLog))
 		case strings.HasPrefix(lower, "local:"):
+			// Never cache local advisory files so edits take effect immediately.
 			p := advisory.NewLocalOSVProvider(strings.TrimSpace(src[len("local:"):]), verboseLog)
 			p.Clock = nowFn
 			providers = append(providers, p)
@@ -488,7 +507,7 @@ func buildDefaultProvider(opts Options, nowFn func() time.Time, verboseLog func(
 	return advisory.NewCompositeProvider(providers...)
 }
 
-func buildDefaultEnrichers(opts Options, verboseLog func(string, ...any)) []enrich.Enricher {
+func buildDefaultEnrichers(opts Options, cacheStore *cache.Store, verboseLog func(string, ...any)) []enrich.Enricher {
 	if len(opts.Enrichments) == 0 {
 		return nil
 	}
@@ -497,9 +516,12 @@ func buildDefaultEnrichers(opts Options, verboseLog func(string, ...any)) []enri
 	for _, e := range opts.Enrichments {
 		switch strings.ToLower(e) {
 		case "kev":
-			out = append(out, enrich.NewKEVEnricher(timeout, verboseLog))
+			kev := enrich.NewKEVEnricher(timeout, verboseLog)
+			kev.CacheStore = cacheStore
+			out = append(out, kev)
 		case "epss":
-			out = append(out, enrich.NewEPSSEnricher(timeout, verboseLog))
+			epss := enrich.NewEPSSEnricher(timeout, verboseLog)
+			out = append(out, enrich.NewCachedEnricher(epss, cacheStore, verboseLog))
 		}
 	}
 	return out

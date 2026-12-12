@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mpsoares/vigil/internal/cache"
 	"github.com/mpsoares/vigil/internal/model"
 )
 
@@ -31,6 +32,7 @@ type Enricher interface {
 type KEVEnricher struct {
 	FeedURL    string
 	HTTPClient *http.Client
+	CacheStore *cache.Store
 	VerboseLog func(format string, args ...any)
 }
 
@@ -74,33 +76,47 @@ func (e *KEVEnricher) Enrich(ctx context.Context, findings []model.Finding) ([]m
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
 
-	if e.VerboseLog != nil {
-		e.VerboseLog("fetching CISA KEV catalog from %s", sanitizeURL(endpoint))
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: err.Error()}}
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "github.com/mpsoares/vigil/1.3")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: err.Error()}}
-	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
-	resp.Body.Close()
-	if readErr != nil {
-		return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: readErr.Error()}}
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: fmt.Sprintf("HTTP %d from CISA KEV feed", resp.StatusCode)}}
-	}
-
 	var feed kevFeed
-	if err := json.Unmarshal(body, &feed); err != nil {
-		return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: fmt.Sprintf("malformed CISA KEV JSON: %v", err)}}
+	cacheKey := sanitizeURL(endpoint)
+	cacheHit := e.CacheStore != nil && e.CacheStore.Get("kev-catalog", cacheKey, &feed)
+
+	if cacheHit {
+		if e.VerboseLog != nil {
+			e.VerboseLog("CISA KEV catalog loaded from local disk cache (%d entries)", len(feed.Vulnerabilities))
+		}
+	} else {
+		if e.VerboseLog != nil {
+			e.VerboseLog("fetching CISA KEV catalog from %s", cacheKey)
+		}
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+		if err != nil {
+			return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: err.Error()}}
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "github.com/mpsoares/vigil/1.5")
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: err.Error()}}
+		}
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, 32*1024*1024))
+		resp.Body.Close()
+		if readErr != nil {
+			return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: readErr.Error()}}
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: fmt.Sprintf("HTTP %d from CISA KEV feed", resp.StatusCode)}}
+		}
+
+		if err := json.Unmarshal(body, &feed); err != nil {
+			return findings, []model.OperationalError{{Code: "KEV_ENRICH_ERROR", Scope: "CISA KEV", Message: fmt.Sprintf("malformed CISA KEV JSON: %v", err)}}
+		}
+		if e.CacheStore != nil {
+			if setErr := e.CacheStore.Set("kev-catalog", cacheKey, feed); setErr != nil && e.VerboseLog != nil {
+				e.VerboseLog("CISA KEV cache write skipped: %v", setErr)
+			}
+		}
 	}
 
 	byCVE := make(map[string]kevEntry, len(feed.Vulnerabilities))

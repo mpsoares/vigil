@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,9 +25,27 @@ type File struct {
 	Timeout           *int              `yaml:"timeout"`
 	CacheDir          string            `yaml:"cache_dir"`
 	CacheTTL          string            `yaml:"cache_ttl"`
+	Baseline          string            `yaml:"baseline"`
+	Filters           FilterConfig      `yaml:"filters"`
 	Policy            PolicyConfig      `yaml:"policy"`
 	Suppressions      []SuppressionRule `yaml:"suppressions"`
 	Licenses          LicenseConfig     `yaml:"licenses"`
+}
+
+// FilterConfig configures default triage/display filters inside vigil.yaml.
+type FilterConfig struct {
+	MinSeverity         string   `yaml:"min_severity"`
+	ProdOnly            *bool    `yaml:"prod_only"`
+	ExcludeTestProjects *bool    `yaml:"exclude_test_projects"`
+	QuickWinsOnly       *bool    `yaml:"quick_wins_only"`
+	DirectOnly          *bool    `yaml:"direct_only"`
+	ExcludeOptional     *bool    `yaml:"exclude_optional"`
+	FixableOnly         *bool    `yaml:"fixable_only"`
+	UnfixableOnly       *bool    `yaml:"unfixable_only"`
+	KEVOnly             *bool    `yaml:"kev_only"`
+	MinEPSS             *float64 `yaml:"min_epss"`
+	GroupBy             string   `yaml:"group_by"`
+	Sort                string   `yaml:"sort"`
 }
 
 // PolicyConfig configures CI failure policy defaults inside vigil.yaml.
@@ -67,36 +86,67 @@ type LicenseAllowRule struct {
 }
 
 // DiscoverAndLoad resolves an explicit configPath (if non-empty) or auto-discovers
-// vigil.yaml / .vigil.yaml in the target root directory.
+// vigil.yaml / .vigil.yaml in the target root directory (or nearest ancestor up to the .git root).
 // Returns (nil, "", nil) when no config file is present and configPath is empty.
 func DiscoverAndLoad(target, explicitPath string) (*File, string, error) {
+	cfg, p, _, err := DiscoverAndLoadWithWarnings(target, explicitPath)
+	return cfg, p, err
+}
+
+// DiscoverAndLoadWithWarnings behaves like DiscoverAndLoad and also returns non-fatal diagnostic
+// warnings (for example, when both vigil.yaml and .vigil.yaml coexist in the same directory).
+func DiscoverAndLoadWithWarnings(target, explicitPath string) (*File, string, []string, error) {
 	if strings.TrimSpace(explicitPath) != "" {
 		cfg, err := LoadFile(explicitPath)
 		if err != nil {
-			return nil, explicitPath, err
+			return nil, explicitPath, nil, err
 		}
-		return cfg, explicitPath, nil
+		return cfg, explicitPath, nil, nil
 	}
 
 	rootDir := target
 	if strings.TrimSpace(rootDir) == "" {
 		rootDir = "."
 	}
+	if abs, err := filepath.Abs(rootDir); err == nil {
+		rootDir = abs
+	}
 	if st, err := os.Stat(rootDir); err == nil && !st.IsDir() {
 		rootDir = filepath.Dir(rootDir)
 	}
 
-	for _, name := range []string{"vigil.yaml", ".vigil.yaml"} {
-		candidate := filepath.Join(rootDir, name)
-		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-			cfg, err := LoadFile(candidate)
-			if err != nil {
-				return nil, candidate, err
+	cur := rootDir
+	for {
+		var found []string
+		for _, name := range []string{"vigil.yaml", ".vigil.yaml"} {
+			candidate := filepath.Join(cur, name)
+			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+				found = append(found, candidate)
 			}
-			return cfg, candidate, nil
 		}
+		if len(found) > 0 {
+			var warnings []string
+			if len(found) > 1 {
+				warnings = append(warnings, fmt.Sprintf("both %s and %s exist; using %s", found[0], found[1], found[0]))
+			}
+			cfg, err := LoadFile(found[0])
+			if err != nil {
+				return nil, found[0], warnings, err
+			}
+			return cfg, found[0], warnings, nil
+		}
+
+		// Stop walking upward once we reach a .git repository boundary or filesystem root.
+		if _, err := os.Stat(filepath.Join(cur, ".git")); err == nil {
+			break
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
 	}
-	return nil, "", nil
+	return nil, "", nil, nil
 }
 
 // LoadFile reads, parses, and validates a vigil YAML configuration file.
@@ -112,8 +162,8 @@ func LoadFile(path string) (*File, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
-		// Allow completely empty YAML file cleanly
-		if !strings.Contains(err.Error(), "EOF") {
+		// Allow completely empty YAML file cleanly, while still rejecting truncated/malformed YAML.
+		if !errors.Is(err, io.EOF) {
 			return nil, fmt.Errorf("invalid config %q: %w", path, err)
 		}
 	}
@@ -123,7 +173,7 @@ func LoadFile(path string) (*File, error) {
 	return &cfg, nil
 }
 
-// Validate checks config field values and suppression rule formats.
+// Validate checks config field values, sources, enrichments, exclusions, license tiers, and suppression rules.
 func (c *File) Validate() error {
 	if c == nil {
 		return nil
@@ -131,6 +181,51 @@ func (c *File) Validate() error {
 	if eco := strings.ToLower(strings.TrimSpace(c.Ecosystem)); eco != "" {
 		if eco != "all" && eco != "nuget" && eco != "npm" {
 			return fmt.Errorf("invalid ecosystem %q (expected all, nuget, or npm)", c.Ecosystem)
+		}
+	}
+	for i, rawSrc := range c.Sources {
+		for _, part := range strings.Split(rawSrc, ",") {
+			t := strings.TrimSpace(part)
+			if t == "" {
+				continue
+			}
+			lower := strings.ToLower(t)
+			switch {
+			case lower == "osv", lower == "ghsa":
+			case strings.HasPrefix(lower, "local:"):
+				if strings.TrimSpace(t[len("local:"):]) == "" {
+					return fmt.Errorf("sources[%d] %q: expected local:<file-or-dir-path>", i, rawSrc)
+				}
+			default:
+				return fmt.Errorf("sources[%d] %q: expected osv, ghsa, or local:<path>", i, rawSrc)
+			}
+		}
+	}
+	for i, rawEnr := range c.Enrich {
+		for _, part := range strings.Split(rawEnr, ",") {
+			v := strings.ToLower(strings.TrimSpace(part))
+			if v == "" {
+				continue
+			}
+			switch v {
+			case "none", "kev", "epss", "all":
+			default:
+				return fmt.Errorf("enrich[%d] %q: expected none, kev, epss, or all", i, rawEnr)
+			}
+		}
+	}
+	for i, rawPkg := range c.ExcludePackages {
+		t := strings.TrimSpace(rawPkg)
+		idx := strings.IndexByte(t, ':')
+		if idx <= 0 || idx == len(t)-1 {
+			return fmt.Errorf("exclude_packages[%d] %q: expected <ecosystem:pattern> (e.g., npm:lodash, nuget:Foo.*)", i, rawPkg)
+		}
+		eco := strings.ToLower(strings.TrimSpace(t[:idx]))
+		if eco != "nuget" && eco != "npm" {
+			return fmt.Errorf("exclude_packages[%d] %q: invalid ecosystem %q (expected nuget or npm)", i, rawPkg, eco)
+		}
+		if strings.TrimSpace(t[idx+1:]) == "" {
+			return fmt.Errorf("exclude_packages[%d] %q: pattern cannot be empty", i, rawPkg)
 		}
 	}
 	if fo := strings.ToLower(strings.TrimSpace(c.Policy.FailOn)); fo != "" {
@@ -156,6 +251,35 @@ func (c *File) Validate() error {
 		return fmt.Errorf("policy.min_coverage must be between 0 and 100")
 	}
 
+	// Validate filters block
+	if ms := strings.ToLower(strings.TrimSpace(c.Filters.MinSeverity)); ms != "" {
+		switch ms {
+		case "low", "medium", "moderate", "high", "critical":
+		default:
+			return fmt.Errorf("invalid filters.min_severity %q (expected low, medium, high, or critical)", c.Filters.MinSeverity)
+		}
+	}
+	if c.Filters.MinEPSS != nil && (*c.Filters.MinEPSS < 0 || *c.Filters.MinEPSS > 1) {
+		return fmt.Errorf("filters.min_epss must be between 0.0 and 1.0")
+	}
+	if c.Filters.FixableOnly != nil && *c.Filters.FixableOnly && c.Filters.UnfixableOnly != nil && *c.Filters.UnfixableOnly {
+		return errors.New("filters.fixable_only and filters.unfixable_only cannot both be true")
+	}
+	if gb := strings.ToLower(strings.TrimSpace(c.Filters.GroupBy)); gb != "" {
+		switch gb {
+		case "finding", "package", "project":
+		default:
+			return fmt.Errorf("invalid filters.group_by %q (expected finding, package, or project)", c.Filters.GroupBy)
+		}
+	}
+	if sr := strings.ToLower(strings.TrimSpace(c.Filters.Sort)); sr != "" {
+		switch sr {
+		case "cvss", "severity", "package", "count", "epss":
+		default:
+			return fmt.Errorf("invalid filters.sort %q (expected cvss, severity, package, count, or epss)", c.Filters.Sort)
+		}
+	}
+
 	for i, s := range c.Suppressions {
 		if strings.TrimSpace(s.ID) == "" {
 			return fmt.Errorf("suppressions[%d].id is required", i)
@@ -172,6 +296,19 @@ func (c *File) Validate() error {
 		}
 	}
 
+	for i, rawTier := range c.Licenses.FailOn {
+		for _, part := range strings.Split(rawTier, ",") {
+			t := strings.ToLower(strings.TrimSpace(part))
+			if t == "" {
+				continue
+			}
+			switch t {
+			case "permissive", "weak-copyleft", "strong-copyleft", "unknown":
+			default:
+				return fmt.Errorf("licenses.fail_on[%d] %q: expected permissive, weak-copyleft, strong-copyleft, or unknown", i, rawTier)
+			}
+		}
+	}
 	for i, al := range c.Licenses.Allow {
 		if strings.TrimSpace(al.Package) == "" {
 			return fmt.Errorf("licenses.allow[%d].package is required", i)

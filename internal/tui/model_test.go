@@ -118,6 +118,7 @@ func sendKey(m Model, k tea.KeyMsg) (Model, tea.Cmd) {
 }
 
 func TestTUI_Config_Scan_Filters_Detail_Coverage_And_Export(t *testing.T) {
+	t.Setenv("VIGIL_NO_CACHE", "1")
 	root, deps := setupMockTUIEnv(t)
 
 	opts, err := cli.ParseArgs([]string{"tui", root, "--no-color"})

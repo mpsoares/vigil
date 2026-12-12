@@ -272,3 +272,20 @@ func TestInspectNuGetProject_DetectsTestProjectMetadata(t *testing.T) {
 		t.Fatalf("expected IsTestProject=false when explicitly disabled, got %+v err=%v", info3, err)
 	}
 }
+
+func TestReadNuGetNuspecLicense_NormalizesBackslashes(t *testing.T) {
+	cacheRoot := t.TempDir()
+	pkgDir := filepath.Join(cacheRoot, "newtonsoft.json", "13.0.3")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nuspec := `<?xml version="1.0" encoding="utf-8"?><package><metadata><license type="expression">MIT</license></metadata></package>`
+	if err := os.WriteFile(filepath.Join(pkgDir, "newtonsoft.json.nuspec"), []byte(nuspec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readNuGetNuspecLicense([]string{cacheRoot}, `newtonsoft.json\13.0.3`, "Newtonsoft.Json", "13.0.3")
+	if got != "MIT" {
+		t.Fatalf("readNuGetNuspecLicense with Windows backslash path = %q, want MIT", got)
+	}
+}

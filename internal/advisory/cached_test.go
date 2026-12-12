@@ -70,11 +70,13 @@ func TestCachedProvider_HitExpiryCorrupt(t *testing.T) {
 		t.Fatalf("expected 2 upstream calls after expiry, got %d", inner.calls)
 	}
 
-	// Corrupt all cache files -> falls back gracefully to upstream
-	entries, _ := os.ReadDir(cacheDir)
-	for _, e := range entries {
-		_ = os.WriteFile(filepath.Join(cacheDir, e.Name()), []byte("corrupt{{{"), 0o600)
-	}
+	// Corrupt all sharded cache files -> falls back gracefully to upstream
+	_ = filepath.WalkDir(cacheDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			_ = os.WriteFile(p, []byte("corrupt{{{"), 0o600)
+		}
+		return nil
+	})
 	_, err = cp.QueryAdvisories(context.Background(), []model.PackageCoordinate{coord})
 	if err != nil {
 		t.Fatalf("corrupt cache fallback failed: %v", err)

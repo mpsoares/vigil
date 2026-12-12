@@ -37,8 +37,10 @@ $env:GOOS="linux"; $env:GOARCH="amd64"; go build -o vigil ./cmd/vigil
 ## Usage
 
 ```text
-vigil [target] [options]          # Launch interactive TUI (default)
+vigil [target] [options]          # Launch interactive TUI (default; auto-enables user cache)
 vigil scan [target] [options]     # Scan (TUI in interactive terminal; CLI in pipes/CI or with --no-tui)
+vigil init [target] [options]     # Scaffold a commented .vigil.yaml repository config
+vigil cache <info|clean>          # Inspect or clean the local advisory & threat-intel disk cache
 vigil --help | --version
 ```
 
@@ -118,8 +120,9 @@ Key TUI controls inside the Results Explorer:
 | `--licenses` | `false` | Opt-in zero-network package license inventory extraction (npm lockfile + local NuGet `.nuspec`) |
 | `--timeout <seconds>` | `30` | HTTP and subprocess timeout in seconds |
 | `--config <path>` | _(auto-discovers `vigil.yaml` / `.vigil.yaml`)_ | Repository configuration file for scan/policy defaults and expiring vulnerability suppressions (CLI flags always take precedence) |
-| `--cache-dir <path>` | _(disabled / `VIGIL_CACHE_DIR`)_ | Local disk cache directory for advisory and threat-intel responses (zero writes inside scanned repo) |
+| `--cache-dir <path>` | _(TUI: OS user cache; CLI/CI: opt-in / `VIGIL_CACHE_DIR`)_ | Local disk cache directory for advisory and threat-intel responses (zero writes inside scanned repo) |
 | `--cache-ttl <duration>` | `6h` | TTL for cached advisory and threat-intel entries (e.g., `30m`, `6h`, `24h`) |
+| `--no-cache` | `false` | Disable local disk caching (overrides `VIGIL_CACHE_DIR`, `.vigil.yaml`, and TUI default; env: `VIGIL_NO_CACHE=1`) |
 
 #### Filtering (Report Triage)
 | Flag | Default | Description |

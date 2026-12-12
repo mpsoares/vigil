@@ -52,7 +52,9 @@ func (e *CachedEnricher) Enrich(ctx context.Context, findings []model.Finding) (
 	copy(out, findings)
 
 	ns := "enrich:" + strings.ToLower(strings.TrimSpace(e.Inner.Name()))
-	var missIdx []int
+	// Deduplicate miss CVE sets so multiple findings sharing identical CVEs trigger only one lookup & write.
+	missByKey := make(map[string][]int)
+	var missKeys []string
 	var missFindings []model.Finding
 	hitCount := 0
 
@@ -68,15 +70,17 @@ func (e *CachedEnricher) Enrich(ctx context.Context, findings []model.Finding) (
 			hitCount++
 			continue
 		}
-		missIdx = append(missIdx, i)
-		// Pass a clean copy with nil ThreatIntel so we capture only this enricher's delta.
-		clean := out[i]
-		clean.ThreatIntel = nil
-		missFindings = append(missFindings, clean)
+		if _, exists := missByKey[key]; !exists {
+			missKeys = append(missKeys, key)
+			clean := out[i]
+			clean.ThreatIntel = nil
+			missFindings = append(missFindings, clean)
+		}
+		missByKey[key] = append(missByKey[key], i)
 	}
 
 	if e.VerboseLog != nil {
-		e.VerboseLog("enrichment cache (%s): %d hits, %d misses", e.Inner.Name(), hitCount, len(missFindings))
+		e.VerboseLog("enrichment cache (%s): %d hits, %d unique misses", e.Inner.Name(), hitCount, len(missFindings))
 	}
 
 	if len(missFindings) == 0 {
@@ -84,18 +88,17 @@ func (e *CachedEnricher) Enrich(ctx context.Context, findings []model.Finding) (
 	}
 
 	enrichedMisses, errs := e.Inner.Enrich(ctx, missFindings)
-	for j, idx := range missIdx {
+	for j, key := range missKeys {
 		if j >= len(enrichedMisses) {
 			break
 		}
 		delta := extractThreatDelta(enrichedMisses[j].ThreatIntel)
-		applyThreatDelta(&out[idx], delta)
+		for _, idx := range missByKey[key] {
+			applyThreatDelta(&out[idx], delta)
+		}
 		if len(errs) == 0 {
-			cves := extractFindingCVEs(out[idx])
-			if len(cves) > 0 {
-				if setErr := e.Store.Set(ns, strings.Join(cves, ","), delta); setErr != nil && e.VerboseLog != nil {
-					e.VerboseLog("enrichment cache write skipped (%s): %v", e.Inner.Name(), setErr)
-				}
+			if setErr := e.Store.Set(ns, key, delta); setErr != nil && e.VerboseLog != nil {
+				e.VerboseLog("enrichment cache write skipped (%s): %v", e.Inner.Name(), setErr)
 			}
 		}
 	}

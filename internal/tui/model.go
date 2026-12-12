@@ -11,7 +11,9 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/mpsoares/vigil/internal/cache"
 	"github.com/mpsoares/vigil/internal/cli"
+	"github.com/mpsoares/vigil/internal/config"
 	"github.com/mpsoares/vigil/internal/engine"
 	"github.com/mpsoares/vigil/internal/model"
 	"github.com/mpsoares/vigil/internal/render"
@@ -26,6 +28,7 @@ const (
 	screenResults
 	screenDetail
 	screenExport
+	screenSuppress
 )
 
 type resultsTab int
@@ -154,6 +157,7 @@ type Model struct {
 	excludePaths        string
 	excludePkgs         string
 	excludeAdvs         string
+	loadedConfigPath    string
 	modifiedFlags       map[string]bool
 	configErr           string
 
@@ -185,13 +189,40 @@ type Model struct {
 	exportPath    string
 	exportFocus   int // 0 = format, 1 = path, 2 = save button
 	exportErr     string
+
+	// Explicit save-config confirmation on screenConfig (Ctrl+W)
+	confirmSaveCfg bool
+	saveCfgNotice  string
+
+	// Suppress modal state (s from screenDetail)
+	suppressID      string
+	suppressPackage string
+	suppressReason  string
+	suppressAuthor  string
+	suppressExpires string
+	suppressFocus   int // 0=reason, 1=author, 2=expires, 3=save button
+	suppressErr     string
 }
 
-// NewModel constructs an interactive TUI model pre-populated from CLI options.
+// NewModel constructs an interactive TUI model pre-populated from CLI options
+// and any discovered repository vigil.yaml / .vigil.yaml configuration.
 func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) Model {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+
+	var initConfigErr string
+	var loadedCfgPath string
+	if cfg, cfgPath, _, cfgErr := config.DiscoverAndLoadWithWarnings(opts.Target, opts.ConfigPath); cfgErr != nil {
+		initConfigErr = cfgErr.Error()
+		loadedCfgPath = cfgPath
+	} else if cfg != nil {
+		loadedCfgPath = cfgPath
+		if applyErr := opts.ApplyConfig(cfg, cfgPath); applyErr != nil {
+			initConfigErr = applyErr.Error()
+		}
+	}
+
 	groupBy := opts.GroupBy
 	if groupBy == "" {
 		groupBy = "package"
@@ -246,6 +277,15 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		}
 	}
 
+	// Default-ON local disk cache strictly for interactive TUI (CI/CLI remains opt-in),
+	// degrading gracefully to disabled if UserCacheDir is unavailable or overlaps target.
+	cacheDir := strings.TrimSpace(opts.CacheDir)
+	if cacheDir == "" && !opts.NoCache {
+		if defDir, err := cache.ResolveDefaultDir(target); err == nil {
+			cacheDir = defDir
+		}
+	}
+
 	m := Model{
 		ctx:                 ctx,
 		deps:                deps,
@@ -290,12 +330,14 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		timeoutSeconds:      timeout,
 		timeoutInput:        strconv.Itoa(timeout),
 		configPath:          opts.ConfigPath,
-		cacheDir:            opts.CacheDir,
+		cacheDir:            cacheDir,
 		cacheTTLInput:       cacheTTLStr,
 		excludePaths:        strings.Join(opts.ExcludePaths, ","),
 		excludePkgs:         strings.Join(exPkgs, ","),
 		excludeAdvs:         strings.Join(opts.ExcludeAdvisories, ","),
+		loadedConfigPath:    loadedCfgPath,
 		modifiedFlags:       modFlags,
+		configErr:           initConfigErr,
 		exportFormats:       []string{"action-md", "html", "json", "markdown", "sarif", "csv", "cyclonedx-json", "table"},
 		exportPath:          "vigil-report.md",
 	}
@@ -536,6 +578,7 @@ func (m *Model) buildOptions() (cli.Options, error) {
 		ConfigPath:          strings.TrimSpace(m.configPath),
 		CacheDir:            strings.TrimSpace(m.cacheDir),
 		CacheTTL:            cacheTTL,
+		NoCache:             strings.TrimSpace(m.cacheDir) == "",
 		NoColor:             m.theme.noColor,
 		SetFlags:            setFlags,
 	}, nil
@@ -736,6 +779,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		m.clampCursor()
+		m.ensureConfigVisible()
 		return m, nil
 
 	case tickSpinnerMsg:
@@ -747,10 +791,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case scanCompletedMsg:
 		m.outcome = msg.outcome
-		m.hasScanned = true
 		m.scanCancel = nil
+		if msg.outcome.Report.Metadata.ConfigPath != "" {
+			m.loadedConfigPath = msg.outcome.Report.Metadata.ConfigPath
+		}
+		if msg.outcome.TargetError != nil {
+			m.configErr = msg.outcome.TargetError.Error()
+			m.screen = screenConfig
+			return m, nil
+		}
+		m.hasScanned = true
+		m.configErr = ""
 		m.screen = screenResults
 		m.tab = tabFindings
+		if msg.outcome.Report.Licenses == nil {
+			m.licenseTierFilter = ""
+		}
 		m.cursor = 0
 		m.scroll = 0
 		m.statusToast = fmt.Sprintf("Scan finished in %s (%d findings across %d packages)",
@@ -791,6 +847,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateDetail(msg)
 		case screenExport:
 			return m.updateExport(msg)
+		case screenSuppress:
+			return m.updateSuppress(msg)
 		}
 	}
 
@@ -897,6 +955,26 @@ func (m *Model) ensureConfigVisible() {
 
 func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
+
+	if m.confirmSaveCfg {
+		switch strings.ToLower(key) {
+		case "y", "enter":
+			m.confirmSaveCfg = false
+			m.saveConfigToFile()
+		case "n", "esc":
+			m.confirmSaveCfg = false
+			m.saveCfgNotice = ""
+		}
+		return m, nil
+	}
+
+	// Ctrl+W prompts to save current TUI settings to .vigil.yaml (comment-preserving)
+	if key == "ctrl+w" {
+		m.confirmSaveCfg = true
+		m.saveCfgNotice = ""
+		m.configErr = ""
+		return m, nil
+	}
 
 	// Ctrl+S launches scan from any config field
 	if key == "ctrl+s" || key == "ctrl+r" {
@@ -1265,6 +1343,12 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "backspace", "q", "enter":
 		m.screen = screenResults
+	case "s":
+		if m.tab == tabFindings {
+			if m.openSuppressModal() {
+				m.screen = screenSuppress
+			}
+		}
 	case "up", "k":
 		if m.detailScroll > 0 {
 			m.detailScroll--
@@ -1419,6 +1503,8 @@ func (m Model) View() string {
 		return m.viewDetail()
 	case screenExport:
 		return m.viewExport()
+	case screenSuppress:
+		return m.viewSuppress()
 	default:
 		return m.viewResults()
 	}
@@ -1427,7 +1513,10 @@ func (m Model) View() string {
 func (m Model) viewConfig() string {
 	var b strings.Builder
 	b.WriteString(m.theme.title.Render("vigil v"+version.Version+" — Interactive Scan Configuration") + "\n")
-	b.WriteString(m.theme.subtitle.Render("↑/↓/PgUp/PgDn navigate  •  Space/←/→ toggle or cycle  •  Ctrl+S or [Run Scan] starts scan  •  q quit") + "\n\n")
+	if m.loadedConfigPath != "" {
+		b.WriteString(m.theme.dim.Render("Loaded config: "+render.SanitizeTerminalText(m.loadedConfigPath)) + "\n")
+	}
+	b.WriteString(m.theme.subtitle.Render("↑/↓/PgUp/PgDn navigate  •  Space/←/→ toggle or cycle  •  Ctrl+S scan  •  Ctrl+W save .vigil.yaml  •  q quit") + "\n\n")
 
 	minSevLabel := "all"
 	if m.minSeverity != "" {
@@ -1563,6 +1652,13 @@ func (m Model) viewConfig() string {
 
 	b.WriteString(m.theme.box.Render(form.String()) + "\n")
 
+	if m.confirmSaveCfg {
+		dest := m.resolveSaveConfigPath()
+		b.WriteString("\n" + m.theme.warn.Render(fmt.Sprintf("Save current settings to %s (preserving comments)? [y/Enter = Save, n/Esc = Cancel]", dest)) + "\n")
+	}
+	if m.saveCfgNotice != "" {
+		b.WriteString("\n" + m.theme.ok.Render(m.saveCfgNotice) + "\n")
+	}
 	if m.configErr != "" {
 		b.WriteString("\n" + m.theme.err.Render("Error: "+m.configErr) + "\n")
 	}
@@ -1617,6 +1713,11 @@ func (m Model) viewResults() string {
 		}
 		b.WriteString(m.theme.warn.Render(fmt.Sprintf("⚠ WARNING: %d/%d eligible projects assessed (%s) — press 'v' for Coverage tab",
 			rep.Coverage.Assessed, eligible, strings.Join(gapParts, ", "))) + "\n")
+	}
+
+	if len(rep.ExpiredSuppressions) > 0 {
+		b.WriteString(m.theme.warn.Render(fmt.Sprintf("⚠ EXPIRED SUPPRESSIONS: %d suppression rule(s) expired and are no longer suppressing findings",
+			len(rep.ExpiredSuppressions))) + "\n")
 	}
 
 	// Severity & scope summary line
@@ -2130,7 +2231,7 @@ func (m Model) viewDetail() string {
 	}
 
 	body := strings.Join(lines[start:end], "\n")
-	return m.theme.box.Render(body) + "\n" + m.theme.dim.Render("↑/↓/PgUp/PgDn scroll  •  Esc / Enter / Backspace back to results") + "\n"
+	return m.theme.box.Render(body) + "\n" + m.theme.dim.Render("↑/↓/PgUp/PgDn scroll  •  s suppress to .vigil.yaml  •  Esc / Enter / Backspace back to results") + "\n"
 }
 
 func (m Model) viewExport() string {
