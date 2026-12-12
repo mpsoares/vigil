@@ -374,11 +374,12 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 			continue
 		}
 
-		// Determine dev and optional flags
-		isDev := entry.Dev || entry.DevOptional
+		// devOptional also has an optional path from a production dependency;
+		// unlike dev, it does not mean the package is development-only.
+		isDev := entry.Dev
 		isOptional := entry.Optional || entry.DevOptional
 		if len(matchedDirectContexts) > 0 {
-			if !isDev && matchedDirectInfo.inDev && !matchedDirectInfo.inProd {
+			if !isDev && !entry.DevOptional && matchedDirectInfo.inDev && !matchedDirectInfo.inProd {
 				isDev = true
 			}
 			if !isOptional && matchedDirectInfo.inOptional && !matchedDirectInfo.inProd {
@@ -401,7 +402,7 @@ func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inve
 						ctxDev = false
 						ctxOpt = false
 					} else {
-						if di.inDev {
+						if di.inDev && !entry.DevOptional {
 							ctxDev = true
 						}
 						if di.inOptional {
