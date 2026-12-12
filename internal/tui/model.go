@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,25 +38,53 @@ const (
 
 // Config field indices
 const (
+	// Scope & Discovery
 	cfgTarget = iota
 	cfgEcosystem
 	cfgSources
 	cfgEnrich
-	cfgMinSeverity
-	cfgFixableOnly
-	cfgProdOnly
-	cfgDirectOnly
-	cfgExcludeOptional
 	cfgAllowRestore
 	cfgLicenses
+	cfgTimeout
+
+	// Cache & Config
+	cfgConfigPath
+	cfgCacheDir
+	cfgCacheTTL
+
+	// Triage Filters
+	cfgMinSeverity
+	cfgFixableOnly
+	cfgUnfixableOnly
+	cfgQuickWinsOnly
+	cfgProdOnly
+	cfgExcludeTestProjects
+	cfgDirectOnly
+	cfgExcludeOptional
+	cfgKEVOnly
+	cfgMinEPSS
 	cfgGroupBy
+	cfgSort
+
+	// Policy & Baseline Gates
+	cfgBaseline
+	cfgFailOnNewOnly
 	cfgFailOn
-	cfgFailOnKEV
-	cfgIgnoreDevPolicy
+	cfgFailOnUnknown
 	cfgFailOnFixable
+	cfgFailOnKEV
+	cfgFailOnEPSS
+	cfgIgnoreDevPolicy
+	cfgFailOnUnassessed
+	cfgMinCoverage
+	cfgFailOnLicense
+	cfgFilterAffectsPolicy
+
+	// Exclusions
 	cfgExcludePaths
 	cfgExcludePackages
 	cfgExcludeAdvisories
+
 	cfgRunButton
 	cfgFieldCount
 )
@@ -81,37 +110,52 @@ type Model struct {
 	hasScanned bool
 
 	// Config form state
-	cfgCursor      int
-	target         string
-	ecosystem      string
-	sources        string
-	enrich         string
-	minSeverity    model.SeverityLevel
-	fixableOnly    bool
-	unfixableOnly  bool
-	kevOnly        bool
-	minEPSS        float64
-	prodOnly       bool
-	directOnly     bool
-	excludeOpt     bool
-	allowRestore   bool
-	licenses       bool
-	failOnLicense  []string
-	groupBy        string
-	sortMode       string
-	failOn         string
-	failOnUnknown  bool
-	failOnKEV      bool
-	failOnEPSS     float64
-	ignoreDevPol   bool
-	failOnFixable  bool
-	failOnUnass    bool
-	minCoverage    float64
-	timeoutSeconds int
-	excludePaths   string
-	excludePkgs    string
-	excludeAdvs    string
-	configErr      string
+	cfgCursor           int
+	cfgScroll           int
+	target              string
+	ecosystem           string
+	sources             string
+	enrich              string
+	minSeverity         model.SeverityLevel
+	fixableOnly         bool
+	unfixableOnly       bool
+	quickWinsOnly       bool
+	kevOnly             bool
+	minEPSS             float64
+	minEPSSInput        string
+	prodOnly            bool
+	excludeTestProjects bool
+	directOnly          bool
+	excludeOpt          bool
+	allowRestore        bool
+	licenses            bool
+	failOnLicense       []string
+	failOnLicenseInput  string
+	groupBy             string
+	sortMode            string
+	baseline            string
+	failOnNewOnly       bool
+	failOn              string
+	failOnUnknown       bool
+	failOnKEV           bool
+	failOnEPSS          float64
+	failOnEPSSInput     string
+	ignoreDevPol        bool
+	failOnFixable       bool
+	failOnUnass         bool
+	minCoverage         float64
+	minCoverageInput    string
+	filterAffectsPolicy bool
+	timeoutSeconds      int
+	timeoutInput        string
+	configPath          string
+	cacheDir            string
+	cacheTTLInput       string
+	excludePaths        string
+	excludePkgs         string
+	excludeAdvs         string
+	modifiedFlags       map[string]bool
+	configErr           string
 
 	// Scanning state
 	spinnerIdx  int
@@ -175,44 +219,85 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		target = abs
 	}
 
+	timeout := opts.TimeoutSeconds
+	if timeout <= 0 {
+		timeout = 30
+	}
+	cacheTTLStr := "6h"
+	if opts.CacheTTL > 0 {
+		cacheTTLStr = opts.CacheTTL.String()
+	}
+	minEPSSStr := ""
+	if opts.MinEPSS > 0 {
+		minEPSSStr = strconv.FormatFloat(opts.MinEPSS, 'f', -1, 64)
+	}
+	failOnEPSSStr := ""
+	if opts.FailOnEPSS > 0 {
+		failOnEPSSStr = strconv.FormatFloat(opts.FailOnEPSS, 'f', -1, 64)
+	}
+	minCovStr := ""
+	if opts.MinCoverage > 0 {
+		minCovStr = strconv.FormatFloat(opts.MinCoverage, 'f', -1, 64)
+	}
+	modFlags := make(map[string]bool, len(opts.SetFlags))
+	for k, v := range opts.SetFlags {
+		if v {
+			modFlags[k] = true
+		}
+	}
+
 	m := Model{
-		ctx:            ctx,
-		deps:           deps,
-		theme:          newTheme(opts.NoColor),
-		screen:         screenConfig,
-		width:          120,
-		height:         34,
-		target:         target,
-		ecosystem:      opts.Ecosystem,
-		sources:        sourcesStr,
-		enrich:         enrichStr,
-		minSeverity:    opts.MinSeverity,
-		fixableOnly:    opts.FixableOnly,
-		unfixableOnly:  opts.UnfixableOnly,
-		kevOnly:        opts.KEVOnly,
-		minEPSS:        opts.MinEPSS,
-		prodOnly:       opts.ProdOnly,
-		directOnly:     opts.DirectOnly,
-		excludeOpt:     opts.ExcludeOptional,
-		allowRestore:   opts.AllowRestore,
-		licenses:       opts.Licenses,
-		failOnLicense:  append([]string(nil), opts.FailOnLicense...),
-		groupBy:        groupBy,
-		sortMode:       sortMode,
-		failOn:         opts.FailOn,
-		failOnUnknown:  opts.FailOnUnknown,
-		failOnKEV:      opts.FailOnKEV,
-		failOnEPSS:     opts.FailOnEPSS,
-		ignoreDevPol:   opts.IgnoreDevInPolicy,
-		failOnFixable:  opts.FailOnFixableOnly,
-		failOnUnass:    opts.FailOnUnassessed,
-		minCoverage:    opts.MinCoverage,
-		timeoutSeconds: opts.TimeoutSeconds,
-		excludePaths:   strings.Join(opts.ExcludePaths, ","),
-		excludePkgs:    strings.Join(exPkgs, ","),
-		excludeAdvs:    strings.Join(opts.ExcludeAdvisories, ","),
-		exportFormats:  []string{"action-md", "html", "json", "markdown", "sarif", "csv", "cyclonedx-json", "table"},
-		exportPath:     "vigil-report.md",
+		ctx:                 ctx,
+		deps:                deps,
+		theme:               newTheme(opts.NoColor),
+		screen:              screenConfig,
+		width:               120,
+		height:              34,
+		target:              target,
+		ecosystem:           opts.Ecosystem,
+		sources:             sourcesStr,
+		enrich:              enrichStr,
+		minSeverity:         opts.MinSeverity,
+		fixableOnly:         opts.FixableOnly,
+		unfixableOnly:       opts.UnfixableOnly,
+		quickWinsOnly:       opts.QuickWinsOnly,
+		kevOnly:             opts.KEVOnly,
+		minEPSS:             opts.MinEPSS,
+		minEPSSInput:        minEPSSStr,
+		prodOnly:            opts.ProdOnly,
+		excludeTestProjects: opts.ExcludeTestProjects,
+		directOnly:          opts.DirectOnly,
+		excludeOpt:          opts.ExcludeOptional,
+		allowRestore:        opts.AllowRestore,
+		licenses:            opts.Licenses,
+		failOnLicense:       append([]string(nil), opts.FailOnLicense...),
+		failOnLicenseInput:  strings.Join(opts.FailOnLicense, ","),
+		groupBy:             groupBy,
+		sortMode:            sortMode,
+		baseline:            opts.Baseline,
+		failOnNewOnly:       opts.FailOnNewOnly,
+		failOn:              opts.FailOn,
+		failOnUnknown:       opts.FailOnUnknown,
+		failOnKEV:           opts.FailOnKEV,
+		failOnEPSS:          opts.FailOnEPSS,
+		failOnEPSSInput:     failOnEPSSStr,
+		ignoreDevPol:        opts.IgnoreDevInPolicy,
+		failOnFixable:       opts.FailOnFixableOnly,
+		failOnUnass:         opts.FailOnUnassessed,
+		minCoverage:         opts.MinCoverage,
+		minCoverageInput:    minCovStr,
+		filterAffectsPolicy: opts.FilterAffectsPolicy,
+		timeoutSeconds:      timeout,
+		timeoutInput:        strconv.Itoa(timeout),
+		configPath:          opts.ConfigPath,
+		cacheDir:            opts.CacheDir,
+		cacheTTLInput:       cacheTTLStr,
+		excludePaths:        strings.Join(opts.ExcludePaths, ","),
+		excludePkgs:         strings.Join(exPkgs, ","),
+		excludeAdvs:         strings.Join(opts.ExcludeAdvisories, ","),
+		modifiedFlags:       modFlags,
+		exportFormats:       []string{"action-md", "html", "json", "markdown", "sarif", "csv", "cyclonedx-json", "table"},
+		exportPath:          "vigil-report.md",
 	}
 	if opts.AutoRunTUI {
 		m.screen = screenScanning
@@ -295,9 +380,81 @@ func (m *Model) buildOptions() (cli.Options, error) {
 		}
 	}
 
-	timeout := m.timeoutSeconds
-	if timeout <= 0 {
-		timeout = 30
+	timeout := 30
+	if ts := strings.TrimSpace(m.timeoutInput); ts != "" {
+		v, err := strconv.Atoi(ts)
+		if err != nil || v <= 0 {
+			return cli.Options{}, fmt.Errorf("invalid timeout %q (expected positive integer seconds)", ts)
+		}
+		timeout = v
+	}
+	m.timeoutSeconds = timeout
+
+	cacheTTL := 6 * time.Hour
+	if cts := strings.TrimSpace(m.cacheTTLInput); cts != "" {
+		d, err := time.ParseDuration(cts)
+		if err != nil || d <= 0 {
+			return cli.Options{}, fmt.Errorf("invalid cache TTL %q (expected positive duration like 6h, 30m)", cts)
+		}
+		cacheTTL = d
+	}
+
+	minEPSS := 0.0
+	if s := strings.TrimSpace(m.minEPSSInput); s != "" {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 || v > 1 {
+			return cli.Options{}, fmt.Errorf("invalid min EPSS %q (expected 0.0 to 1.0)", s)
+		}
+		minEPSS = v
+	}
+	m.minEPSS = minEPSS
+
+	failOnEPSS := 0.0
+	if s := strings.TrimSpace(m.failOnEPSSInput); s != "" {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 || v > 1 {
+			return cli.Options{}, fmt.Errorf("invalid fail-on EPSS %q (expected 0.0 to 1.0)", s)
+		}
+		failOnEPSS = v
+	}
+	m.failOnEPSS = failOnEPSS
+
+	minCov := 0.0
+	if s := strings.TrimSpace(m.minCoverageInput); s != "" {
+		v, err := strconv.ParseFloat(s, 64)
+		if err != nil || v < 0 || v > 100 {
+			return cli.Options{}, fmt.Errorf("invalid min coverage %q (expected 0 to 100)", s)
+		}
+		minCov = v
+	}
+	m.minCoverage = minCov
+
+	var failOnLic []string
+	if s := strings.TrimSpace(m.failOnLicenseInput); s != "" {
+		for _, part := range strings.Split(s, ",") {
+			t := strings.ToLower(strings.TrimSpace(part))
+			if t == "" {
+				continue
+			}
+			switch t {
+			case "permissive", "weak-copyleft", "strong-copyleft", "unknown":
+				if !containsStr(failOnLic, t) {
+					failOnLic = append(failOnLic, t)
+				}
+			default:
+				return cli.Options{}, fmt.Errorf("invalid license tier %q (use permissive, weak-copyleft, strong-copyleft, unknown)", t)
+			}
+		}
+	}
+	m.failOnLicense = failOnLic
+	licensesEnabled := m.licenses || len(failOnLic) > 0
+
+	baselinePath := strings.TrimSpace(m.baseline)
+	if m.failOnNewOnly && baselinePath == "" {
+		return cli.Options{}, fmt.Errorf("Fail on New Only requires a Baseline Report JSON path")
+	}
+	if m.fixableOnly && m.unfixableOnly {
+		return cli.Options{}, fmt.Errorf("Fixable Only and Unfixable Only cannot both be enabled")
 	}
 
 	var sources []string
@@ -333,38 +490,54 @@ func (m *Model) buildOptions() (cli.Options, error) {
 		}
 	}
 
+	setFlags := make(map[string]bool, len(m.modifiedFlags))
+	for k, v := range m.modifiedFlags {
+		if v {
+			setFlags[k] = true
+		}
+	}
+
 	return cli.Options{
-		Target:            target,
-		Ecosystem:         m.ecosystem,
-		Sources:           sources,
-		Enrichments:       enrichments,
-		Format:            "table",
-		FailOn:            m.failOn,
-		FailOnUnknown:     m.failOnUnknown,
-		FailOnFixableOnly: m.failOnFixable,
-		FailOnKEV:         m.failOnKEV,
-		FailOnEPSS:        m.failOnEPSS,
-		IgnoreDevInPolicy: m.ignoreDevPol,
-		FailOnUnassessed:  m.failOnUnass,
-		MinCoverage:       m.minCoverage,
-		MinSeverity:       m.minSeverity,
-		FixableOnly:       m.fixableOnly,
-		UnfixableOnly:     m.unfixableOnly,
-		KEVOnly:           m.kevOnly,
-		MinEPSS:           m.minEPSS,
-		ProdOnly:          m.prodOnly,
-		ExcludeOptional:   m.excludeOpt,
-		DirectOnly:        m.directOnly,
-		ExcludeAdvisories: exAdvs,
-		GroupBy:           m.groupBy,
-		Sort:              m.sortMode,
-		ExcludePaths:      exPaths,
-		ExcludePackages:   exPkgs,
-		AllowRestore:      m.allowRestore,
-		Licenses:          m.licenses,
-		FailOnLicense:     append([]string(nil), m.failOnLicense...),
-		TimeoutSeconds:    timeout,
-		NoColor:           m.theme.noColor,
+		Target:              target,
+		Ecosystem:           m.ecosystem,
+		Sources:             sources,
+		Enrichments:         enrichments,
+		Format:              "table",
+		FailOn:              m.failOn,
+		FailOnUnknown:       m.failOnUnknown,
+		FailOnFixableOnly:   m.failOnFixable,
+		FailOnKEV:           m.failOnKEV,
+		FailOnEPSS:          m.failOnEPSS,
+		IgnoreDevInPolicy:   m.ignoreDevPol,
+		FailOnUnassessed:    m.failOnUnass,
+		MinCoverage:         m.minCoverage,
+		FilterAffectsPolicy: m.filterAffectsPolicy,
+		Baseline:            baselinePath,
+		FailOnNewOnly:       m.failOnNewOnly,
+		Licenses:            licensesEnabled,
+		FailOnLicense:       failOnLic,
+		MinSeverity:         m.minSeverity,
+		FixableOnly:         m.fixableOnly,
+		UnfixableOnly:       m.unfixableOnly,
+		QuickWinsOnly:       m.quickWinsOnly,
+		KEVOnly:             m.kevOnly,
+		MinEPSS:             m.minEPSS,
+		ProdOnly:            m.prodOnly,
+		ExcludeTestProjects: m.excludeTestProjects,
+		ExcludeOptional:     m.excludeOpt,
+		DirectOnly:          m.directOnly,
+		ExcludeAdvisories:   exAdvs,
+		GroupBy:             m.groupBy,
+		Sort:                m.sortMode,
+		ExcludePaths:        exPaths,
+		ExcludePackages:     exPkgs,
+		AllowRestore:        m.allowRestore,
+		TimeoutSeconds:      timeout,
+		ConfigPath:          strings.TrimSpace(m.configPath),
+		CacheDir:            strings.TrimSpace(m.cacheDir),
+		CacheTTL:            cacheTTL,
+		NoColor:             m.theme.noColor,
+		SetFlags:            setFlags,
 	}, nil
 }
 
@@ -392,14 +565,16 @@ func (m *Model) startScanCmd() tea.Cmd {
 
 func (m *Model) recomputeResultsView() {
 	filtered := engine.FilterFindings(m.outcome.AllActiveFindings, engine.FilterOptions{
-		MinSeverity:     m.minSeverity,
-		FixableOnly:     m.fixableOnly,
-		UnfixableOnly:   m.unfixableOnly,
-		KEVOnly:         m.kevOnly,
-		MinEPSS:         m.minEPSS,
-		ProdOnly:        m.prodOnly,
-		ExcludeOptional: m.excludeOpt,
-		DirectOnly:      m.directOnly,
+		MinSeverity:         m.minSeverity,
+		FixableOnly:         m.fixableOnly,
+		UnfixableOnly:       m.unfixableOnly,
+		QuickWinsOnly:       m.quickWinsOnly,
+		KEVOnly:             m.kevOnly,
+		MinEPSS:             m.minEPSS,
+		ProdOnly:            m.prodOnly,
+		ExcludeTestProjects: m.excludeTestProjects,
+		ExcludeOptional:     m.excludeOpt,
+		DirectOnly:          m.directOnly,
 	})
 
 	q := strings.ToLower(strings.TrimSpace(m.searchQuery))
@@ -611,7 +786,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) isConfigTextField(idx int) bool {
-	return idx == cfgTarget || idx == cfgSources || idx == cfgExcludePaths || idx == cfgExcludePackages || idx == cfgExcludeAdvisories
+	return m.configTextFieldPtr(idx) != nil
 }
 
 func (m *Model) configTextFieldPtr(idx int) *string {
@@ -620,6 +795,24 @@ func (m *Model) configTextFieldPtr(idx int) *string {
 		return &m.target
 	case cfgSources:
 		return &m.sources
+	case cfgTimeout:
+		return &m.timeoutInput
+	case cfgConfigPath:
+		return &m.configPath
+	case cfgCacheDir:
+		return &m.cacheDir
+	case cfgCacheTTL:
+		return &m.cacheTTLInput
+	case cfgMinEPSS:
+		return &m.minEPSSInput
+	case cfgBaseline:
+		return &m.baseline
+	case cfgFailOnEPSS:
+		return &m.failOnEPSSInput
+	case cfgMinCoverage:
+		return &m.minCoverageInput
+	case cfgFailOnLicense:
+		return &m.failOnLicenseInput
 	case cfgExcludePaths:
 		return &m.excludePaths
 	case cfgExcludePackages:
@@ -628,6 +821,65 @@ func (m *Model) configTextFieldPtr(idx int) *string {
 		return &m.excludeAdvs
 	default:
 		return nil
+	}
+}
+
+func (m *Model) markConfigFieldModified(idx int) {
+	if m.modifiedFlags == nil {
+		m.modifiedFlags = make(map[string]bool)
+	}
+	flagByField := map[int]string{
+		cfgEcosystem:           "--ecosystem",
+		cfgSources:             "--source",
+		cfgEnrich:              "--enrich",
+		cfgAllowRestore:        "--allow-restore",
+		cfgLicenses:            "--licenses",
+		cfgTimeout:             "--timeout",
+		cfgConfigPath:          "--config",
+		cfgCacheDir:            "--cache-dir",
+		cfgCacheTTL:            "--cache-ttl",
+		cfgBaseline:            "--baseline",
+		cfgFailOnNewOnly:       "--fail-on-new-only",
+		cfgFailOn:              "--fail-on",
+		cfgFailOnUnknown:       "--fail-on-unknown",
+		cfgFailOnFixable:       "--fail-on-fixable-only",
+		cfgFailOnKEV:           "--fail-on-kev",
+		cfgFailOnEPSS:          "--fail-on-epss",
+		cfgIgnoreDevPolicy:     "--ignore-dev-in-policy",
+		cfgFailOnUnassessed:    "--fail-on-unassessed",
+		cfgMinCoverage:         "--min-coverage",
+		cfgFailOnLicense:       "--fail-on-license",
+		cfgFilterAffectsPolicy: "--filter-affects-policy",
+	}
+	if flag, ok := flagByField[idx]; ok {
+		m.modifiedFlags[flag] = true
+	}
+}
+
+func (m Model) configViewportRows() int {
+	rows := m.height - 10
+	if rows < 8 {
+		rows = 8
+	}
+	return rows
+}
+
+func (m *Model) ensureConfigVisible() {
+	vp := m.configViewportRows()
+	// Estimate row index including section headers (up to 5 headers); use field index + small buffer.
+	if m.cfgCursor < m.cfgScroll {
+		m.cfgScroll = m.cfgCursor
+	}
+	// Reserve 4 lines inside viewport for section header lines that may appear in the window.
+	maxFieldsInView := vp - 4
+	if maxFieldsInView < 4 {
+		maxFieldsInView = 4
+	}
+	if m.cfgCursor >= m.cfgScroll+maxFieldsInView {
+		m.cfgScroll = m.cfgCursor - maxFieldsInView + 1
+	}
+	if m.cfgScroll < 0 {
+		m.cfgScroll = 0
 	}
 }
 
@@ -647,26 +899,38 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.isConfigTextField(m.cfgCursor) {
 		ptr := m.configTextFieldPtr(m.cfgCursor)
 		switch msg.Type {
-		case tea.KeyUp:
+		case tea.KeyUp, tea.KeyShiftTab:
 			m.cfgCursor = (m.cfgCursor - 1 + cfgFieldCount) % cfgFieldCount
+			m.ensureConfigVisible()
 			return m, nil
-		case tea.KeyDown, tea.KeyTab:
+		case tea.KeyDown, tea.KeyTab, tea.KeyEnter:
 			m.cfgCursor = (m.cfgCursor + 1) % cfgFieldCount
+			m.ensureConfigVisible()
 			return m, nil
-		case tea.KeyShiftTab:
-			m.cfgCursor = (m.cfgCursor - 1 + cfgFieldCount) % cfgFieldCount
+		case tea.KeyPgUp:
+			m.cfgCursor -= 8
+			if m.cfgCursor < 0 {
+				m.cfgCursor = 0
+			}
+			m.ensureConfigVisible()
 			return m, nil
-		case tea.KeyEnter:
-			m.cfgCursor = (m.cfgCursor + 1) % cfgFieldCount
+		case tea.KeyPgDown:
+			m.cfgCursor += 8
+			if m.cfgCursor >= cfgFieldCount {
+				m.cfgCursor = cfgFieldCount - 1
+			}
+			m.ensureConfigVisible()
 			return m, nil
 		case tea.KeyBackspace:
 			runes := []rune(*ptr)
 			if len(runes) > 0 {
 				*ptr = string(runes[:len(runes)-1])
+				m.markConfigFieldModified(m.cfgCursor)
 			}
 			return m, nil
 		case tea.KeyCtrlU:
 			*ptr = ""
+			m.markConfigFieldModified(m.cfgCursor)
 			return m, nil
 		case tea.KeyEsc:
 			if m.hasScanned {
@@ -679,6 +943,7 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if msg.Type == tea.KeySpace {
 				*ptr += " "
 			}
+			m.markConfigFieldModified(m.cfgCursor)
 			return m, nil
 		}
 		return m, nil
@@ -699,8 +964,28 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "up", "k", "shift+tab":
 		m.cfgCursor = (m.cfgCursor - 1 + cfgFieldCount) % cfgFieldCount
+		m.ensureConfigVisible()
 	case "down", "j", "tab":
 		m.cfgCursor = (m.cfgCursor + 1) % cfgFieldCount
+		m.ensureConfigVisible()
+	case "pgup":
+		m.cfgCursor -= 8
+		if m.cfgCursor < 0 {
+			m.cfgCursor = 0
+		}
+		m.ensureConfigVisible()
+	case "pgdown":
+		m.cfgCursor += 8
+		if m.cfgCursor >= cfgFieldCount {
+			m.cfgCursor = cfgFieldCount - 1
+		}
+		m.ensureConfigVisible()
+	case "home":
+		m.cfgCursor = 0
+		m.ensureConfigVisible()
+	case "end":
+		m.cfgCursor = cfgFieldCount - 1
+		m.ensureConfigVisible()
 	case "s":
 		m.screen = screenScanning
 		cmd := m.startScanCmd()
@@ -724,11 +1009,16 @@ func (m Model) updateConfig(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) cycleConfigField(dir int) {
+	m.markConfigFieldModified(m.cfgCursor)
 	switch m.cfgCursor {
 	case cfgEcosystem:
 		m.ecosystem = cycleString(m.ecosystem, []string{"all", "nuget", "npm"}, dir)
 	case cfgEnrich:
 		m.enrich = cycleString(m.enrich, []string{"none", "kev", "epss", "kev,epss"}, dir)
+	case cfgAllowRestore:
+		m.allowRestore = !m.allowRestore
+	case cfgLicenses:
+		m.licenses = !m.licenses
 	case cfgMinSeverity:
 		vals := []string{"", "low", "medium", "high", "critical"}
 		m.minSeverity = model.SeverityLevel(cycleString(string(m.minSeverity), vals, dir))
@@ -737,26 +1027,43 @@ func (m *Model) cycleConfigField(dir int) {
 		if m.fixableOnly {
 			m.unfixableOnly = false
 		}
+	case cfgUnfixableOnly:
+		m.unfixableOnly = !m.unfixableOnly
+		if m.unfixableOnly {
+			m.fixableOnly = false
+		}
+	case cfgQuickWinsOnly:
+		m.quickWinsOnly = !m.quickWinsOnly
 	case cfgProdOnly:
 		m.prodOnly = !m.prodOnly
+	case cfgExcludeTestProjects:
+		m.excludeTestProjects = !m.excludeTestProjects
 	case cfgDirectOnly:
 		m.directOnly = !m.directOnly
 	case cfgExcludeOptional:
 		m.excludeOpt = !m.excludeOpt
-	case cfgAllowRestore:
-		m.allowRestore = !m.allowRestore
-	case cfgLicenses:
-		m.licenses = !m.licenses
+	case cfgKEVOnly:
+		m.kevOnly = !m.kevOnly
 	case cfgGroupBy:
 		m.groupBy = cycleString(m.groupBy, []string{"package", "finding", "project"}, dir)
+	case cfgSort:
+		m.sortMode = cycleString(m.sortMode, []string{"cvss", "epss", "count", "package", "severity"}, dir)
+	case cfgFailOnNewOnly:
+		m.failOnNewOnly = !m.failOnNewOnly
 	case cfgFailOn:
 		m.failOn = cycleString(m.failOn, []string{"high", "critical", "medium", "low", "none"}, dir)
+	case cfgFailOnUnknown:
+		m.failOnUnknown = !m.failOnUnknown
+	case cfgFailOnFixable:
+		m.failOnFixable = !m.failOnFixable
 	case cfgFailOnKEV:
 		m.failOnKEV = !m.failOnKEV
 	case cfgIgnoreDevPolicy:
 		m.ignoreDevPol = !m.ignoreDevPol
-	case cfgFailOnFixable:
-		m.failOnFixable = !m.failOnFixable
+	case cfgFailOnUnassessed:
+		m.failOnUnass = !m.failOnUnass
+	case cfgFilterAffectsPolicy:
+		m.filterAffectsPolicy = !m.filterAffectsPolicy
 	}
 }
 
@@ -875,6 +1182,12 @@ func (m Model) updateResults(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.recomputeResultsView()
 	case "p":
 		m.prodOnly = !m.prodOnly
+		m.recomputeResultsView()
+	case "t":
+		m.excludeTestProjects = !m.excludeTestProjects
+		m.recomputeResultsView()
+	case "w":
+		m.quickWinsOnly = !m.quickWinsOnly
 		m.recomputeResultsView()
 	case "d":
 		m.directOnly = !m.directOnly
@@ -1102,42 +1415,109 @@ func (m Model) View() string {
 func (m Model) viewConfig() string {
 	var b strings.Builder
 	b.WriteString(m.theme.title.Render("vigil v"+version.Version+" — Interactive Scan Configuration") + "\n")
-	b.WriteString(m.theme.subtitle.Render("Configure scan parameters below. ↑/↓ navigate  •  Space/←/→ toggle or cycle  •  Ctrl+S or [Run Scan] starts scan  •  q quit") + "\n\n")
+	b.WriteString(m.theme.subtitle.Render("↑/↓/PgUp/PgDn navigate  •  Space/←/→ toggle or cycle  •  Ctrl+S or [Run Scan] starts scan  •  q quit") + "\n\n")
 
 	minSevLabel := "all"
 	if m.minSeverity != "" {
 		minSevLabel = string(m.minSeverity) + "+"
 	}
 
-	fields := []struct {
-		idx   int
-		label string
-		val   string
-		hint  string
-	}{
-		{cfgTarget, "Target Path", m.target, "directory, *.csproj, or package.json"},
-		{cfgEcosystem, "Ecosystem", "< " + m.ecosystem + " >", "all | nuget | npm"},
-		{cfgSources, "Advisory Sources", m.sources, "osv, ghsa, local:<path> (comma-separated)"},
-		{cfgEnrich, "Threat Intel Enrich", "< " + m.enrich + " >", "none | kev | epss | kev,epss (CISA KEV & FIRST EPSS)"},
-		{cfgMinSeverity, "Min Severity", "< " + minSevLabel + " >", "all | low+ | medium+ | high+ | critical+"},
-		{cfgFixableOnly, "Fixable Only", checkbox(m.fixableOnly), "only show findings with published upgrade version"},
-		{cfgProdOnly, "Prod Only (exclude dev)", checkbox(m.prodOnly), "hide devDependencies"},
-		{cfgDirectOnly, "Direct Dependencies Only", checkbox(m.directOnly), "hide transitive dependencies"},
-		{cfgExcludeOptional, "Exclude Optional", checkbox(m.excludeOpt), "hide optionalDependencies"},
-		{cfgAllowRestore, "Allow dotnet restore", checkbox(m.allowRestore), "run 'dotnet restore' if project.assets.json missing"},
-		{cfgLicenses, "Collect Package Licenses", checkbox(m.licenses), "zero-network SPDX license inventory (npm + local .nuspec)"},
-		{cfgGroupBy, "Group Results By", "< " + m.groupBy + " >", "package | finding | project"},
-		{cfgFailOn, "Policy Fail-On Threshold", "< " + m.failOn + " >", "high | critical | medium | low | none"},
-		{cfgFailOnKEV, "Fail on CISA KEV", checkbox(m.failOnKEV), "fail policy if any finding is known-exploited"},
-		{cfgIgnoreDevPolicy, "Ignore Dev in Policy", checkbox(m.ignoreDevPol), "dev-only findings won't fail CI policy"},
-		{cfgFailOnFixable, "Fail on Fixable Only", checkbox(m.failOnFixable), "only fixable findings trigger policy failure"},
-		{cfgExcludePaths, "Exclude Path Globs", m.excludePaths, "comma-separated, e.g. **/tests/**,samples/**"},
-		{cfgExcludePackages, "Exclude Packages", m.excludePkgs, "comma-separated, e.g. npm:lodash,nuget:Foo.*"},
-		{cfgExcludeAdvisories, "Exclude Advisories", m.excludeAdvs, "comma-separated IDs/CVEs, e.g. CVE-2026-1234"},
+	type cfgFieldSpec struct {
+		idx     int
+		section string
+		label   string
+		val     string
+		hint    string
+	}
+
+	fields := []cfgFieldSpec{
+		// Scope & Discovery
+		{cfgTarget, "Scope & Discovery", "Target Path", m.target, "directory, *.csproj, or package.json"},
+		{cfgEcosystem, "", "Ecosystem", "< " + m.ecosystem + " >", "all | nuget | npm"},
+		{cfgSources, "", "Advisory Sources", m.sources, "osv, ghsa, local:<path> (comma-separated)"},
+		{cfgEnrich, "", "Threat Intel Enrich", "< " + m.enrich + " >", "none | kev | epss | kev,epss (CISA KEV & FIRST EPSS)"},
+		{cfgAllowRestore, "", "Allow dotnet restore", checkbox(m.allowRestore), "run 'dotnet restore' if project.assets.json missing"},
+		{cfgLicenses, "", "Collect Package Licenses", checkbox(m.licenses), "zero-network SPDX license inventory (npm + local .nuspec)"},
+		{cfgTimeout, "", "Timeout (seconds)", m.timeoutInput, "HTTP and subprocess timeout (default: 30)"},
+
+		// Cache & Config
+		{cfgConfigPath, "Cache & Config", "Config File (vigil.yaml)", m.configPath, "optional explicit path (empty = auto-discover vigil.yaml)"},
+		{cfgCacheDir, "", "Local Cache Directory", m.cacheDir, "optional disk cache dir (or VIGIL_CACHE_DIR; empty = off)"},
+		{cfgCacheTTL, "", "Local Cache TTL", m.cacheTTLInput, "cache entry lifetime, e.g. 6h, 30m, 24h"},
+
+		// Triage Filters
+		{cfgMinSeverity, "Triage Filters", "Min Severity", "< " + minSevLabel + " >", "all | low+ | medium+ | high+ | critical+"},
+		{cfgFixableOnly, "", "Fixable Only", checkbox(m.fixableOnly), "only show findings with a published upgrade version"},
+		{cfgUnfixableOnly, "", "Unfixable Only", checkbox(m.unfixableOnly), "only show findings with no published upgrade version"},
+		{cfgQuickWinsOnly, "", "Quick Wins Only", checkbox(m.quickWinsOnly), "only Patch/Minor fixable upgrades (low breaking risk)"},
+		{cfgProdOnly, "", "Prod Only (exclude dev)", checkbox(m.prodOnly), "hide devDependencies"},
+		{cfgExcludeTestProjects, "", "Exclude Test Projects", checkbox(m.excludeTestProjects), "hide findings only in *.Tests / *TestClient projects"},
+		{cfgDirectOnly, "", "Direct Dependencies Only", checkbox(m.directOnly), "hide transitive dependencies"},
+		{cfgExcludeOptional, "", "Exclude Optional", checkbox(m.excludeOpt), "hide optionalDependencies"},
+		{cfgKEVOnly, "", "CISA KEV Only", checkbox(m.kevOnly), "only known-exploited CVEs (auto-enables KEV)"},
+		{cfgMinEPSS, "", "Min EPSS Score (0-1)", m.minEPSSInput, "minimum EPSS probability, e.g. 0.5 (empty = off)"},
+		{cfgGroupBy, "", "Group Results By", "< " + m.groupBy + " >", "package | finding | project"},
+		{cfgSort, "", "Sort Results By", "< " + m.sortMode + " >", "cvss | epss | count | package | severity"},
+
+		// Policy & Baseline Gates
+		{cfgBaseline, "Policy & Baseline Gates", "Baseline Report (JSON)", m.baseline, "prior vigil JSON report for new/existing/resolved diff"},
+		{cfgFailOnNewOnly, "", "Fail on New Only", checkbox(m.failOnNewOnly), "only fail on new findings or newly-KEV existing findings"},
+		{cfgFailOn, "", "Policy Fail-On Threshold", "< " + m.failOn + " >", "high | critical | medium | low | none"},
+		{cfgFailOnUnknown, "", "Fail on Unknown Severity", checkbox(m.failOnUnknown), "treat unknown severity findings as policy failures"},
+		{cfgFailOnFixable, "", "Fail on Fixable Only", checkbox(m.failOnFixable), "only fixable findings trigger policy failure"},
+		{cfgFailOnKEV, "", "Fail on CISA KEV", checkbox(m.failOnKEV), "fail policy if any finding is known-exploited"},
+		{cfgFailOnEPSS, "", "Fail on EPSS >= (0-1)", m.failOnEPSSInput, "fail policy if EPSS >= threshold, e.g. 0.7"},
+		{cfgIgnoreDevPolicy, "", "Ignore Dev in Policy", checkbox(m.ignoreDevPol), "dev-only findings won't fail CI policy"},
+		{cfgFailOnUnassessed, "", "Fail on Unassessed", checkbox(m.failOnUnass), "fail policy if any discovered project is unassessed"},
+		{cfgMinCoverage, "", "Min Coverage % (0-100)", m.minCoverageInput, "fail policy if assessed coverage % is below threshold"},
+		{cfgFailOnLicense, "", "Fail on License Tiers", m.failOnLicenseInput, "e.g. strong-copyleft,unknown (auto-enables licenses)"},
+		{cfgFilterAffectsPolicy, "", "Filter Affects Policy", checkbox(m.filterAffectsPolicy), "evaluate --fail-on against filtered findings only"},
+
+		// Exclusions
+		{cfgExcludePaths, "Exclusions", "Exclude Path Globs", m.excludePaths, "comma-separated, e.g. **/tests/**,samples/**"},
+		{cfgExcludePackages, "", "Exclude Packages", m.excludePkgs, "comma-separated, e.g. npm:lodash,nuget:Foo.*"},
+		{cfgExcludeAdvisories, "", "Exclude Advisories", m.excludeAdvs, "comma-separated IDs/CVEs, e.g. CVE-2026-1234"},
+	}
+
+	// Build scrollable slice of fields based on terminal height.
+	vp := m.configViewportRows()
+	maxFieldsInView := vp - 4
+	if maxFieldsInView < 4 {
+		maxFieldsInView = 4
+	}
+	start := m.cfgScroll
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(fields) {
+		start = maxInt(0, len(fields)-maxFieldsInView)
+	}
+	end := start + maxFieldsInView
+	if end > len(fields) {
+		end = len(fields)
 	}
 
 	var form strings.Builder
-	for _, f := range fields {
+	if start > 0 {
+		form.WriteString(m.theme.dim.Render(fmt.Sprintf("  ▲ %d more option(s) above (↑ / PgUp)", start)) + "\n")
+	}
+
+	lastSection := ""
+	// Find active section for the first visible row so user always knows what section they're in.
+	for i := 0; i <= start && i < len(fields); i++ {
+		if fields[i].section != "" {
+			lastSection = fields[i].section
+		}
+	}
+	if lastSection != "" {
+		form.WriteString(m.theme.accent.Render("  ── "+lastSection+" ──") + "\n")
+	}
+
+	for i := start; i < end; i++ {
+		f := fields[i]
+		if i > start && f.section != "" {
+			form.WriteString(m.theme.accent.Render("  ── "+f.section+" ──") + "\n")
+		}
 		prefix := "  "
 		valDisplay := f.val
 		if m.isConfigTextField(f.idx) {
@@ -1157,12 +1537,17 @@ func (m Model) viewConfig() string {
 		form.WriteString(line + "\n")
 	}
 
+	if end < len(fields) {
+		form.WriteString(m.theme.dim.Render(fmt.Sprintf("  ▼ %d more option(s) below (↓ / PgDn)", len(fields)-end)) + "\n")
+	}
+
 	form.WriteString("\n")
 	btn := m.theme.button.Render("▶ Run Scan")
 	if m.cfgCursor == cfgRunButton {
 		btn = m.theme.buttonFocus.Render("▶ Run Scan (Enter)")
 	}
-	form.WriteString("  " + btn + "\n")
+	scrollInfo := m.theme.dim.Render(fmt.Sprintf("  [option %d/%d  •  Ctrl+S to scan anytime]", minInt(m.cfgCursor+1, len(fields)), len(fields)))
+	form.WriteString("  " + btn + scrollInfo + "\n")
 
 	b.WriteString(m.theme.box.Render(form.String()) + "\n")
 
@@ -1270,7 +1655,7 @@ func (m Model) viewResults() string {
 	case tabLicenses:
 		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 tier (1:ALL 2:Strong 3:Weak 4:Unk 5:Perm) • p prod • d direct • / search • v tabs • e export • q quit") + "\n")
 	default:
-		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 sev • f fix • p prod • d direct • x KEV • g group • o sort • / search • v tabs • e export • c cfg • ? help • q quit") + "\n")
+		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 sev • f fix • w quick • p prod • t no-tests • d direct • x KEV • g grp • o sort • / search • v tabs • e exp • c cfg • ? help • q quit") + "\n")
 	}
 
 	return b.String()
@@ -1303,7 +1688,9 @@ func (m Model) renderFilterChips() string {
 		chip("Sev:"+minSev, m.minSeverity != ""),
 		chip("Fixable", m.fixableOnly),
 		chip("Unfixable", m.unfixableOnly),
+		chip("QuickWins", m.quickWinsOnly),
 		chip("Prod-Only", m.prodOnly),
+		chip("NoTests", m.excludeTestProjects),
 		chip("Direct", m.directOnly),
 		chip("KEV", m.kevOnly),
 		chip("Group:"+m.groupBy, true),
@@ -1782,7 +2169,9 @@ Instant Filters (no re-query needed):
   1 / 2 / 3 / 4 / 5  Min severity: 1=ALL, 2=LOW+, 3=MED+, 4=HIGH+, 5=CRITICAL
   f                  Toggle Fixable Only
   u                  Toggle Unfixable Only
+  w                  Toggle Quick Wins Only (Patch/Minor)
   p                  Toggle Prod Only (exclude devDependencies)
+  t                  Toggle Exclude Test Projects
   d                  Toggle Direct Dependencies Only
   x                  Toggle CISA KEV (Known Exploited) Only
   /                  Live search (package, version, GHSA/CVE, summary, project)
@@ -1790,10 +2179,10 @@ Instant Filters (no re-query needed):
 
 Views & Actions:
   g                  Cycle Group By (package -> finding -> project)
-  o                  Cycle Sort Order (cvss -> count -> package)
-  v                  Toggle Findings tab <-> Coverage tab
+  o                  Cycle Sort Order (cvss -> epss -> count -> package)
+  v                  Cycle tabs (Findings -> Coverage -> Licenses when enabled)
   a                  (Coverage tab) Toggle gaps-only vs all items
-  e                  Export filtered report (JSON, Markdown, SARIF, CSV, Table)
+  e                  Export filtered report (Action-MD, HTML, JSON, Markdown, SARIF, CSV, CycloneDX, Table)
   c                  Open Scan Configuration screen
   r                  Re-run scan with current configuration
   q / Ctrl+C         Quit`

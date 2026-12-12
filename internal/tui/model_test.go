@@ -337,3 +337,121 @@ func TestTUI_LicensesTab_And_DetailLicenseLine(t *testing.T) {
 		t.Fatalf("expected only gpl-pkg after pressing '2' on Licenses tab, got %+v", m.visibleLicenseItems())
 	}
 }
+
+func TestTUI_AllConfigOptions_RoundTrip_Scroll_And_LiveFilters(t *testing.T) {
+	opts, err := cli.ParseArgs([]string{
+		"tui", ".",
+		"--config", "custom.yaml",
+		"--cache-dir", "/tmp/vigil-cache",
+		"--cache-ttl", "12h",
+		"--baseline", "prev.json",
+		"--fail-on-new-only",
+		"--exclude-test-projects",
+		"--quick-wins-only",
+		"--filter-affects-policy",
+		"--fail-on-license", "strong-copyleft,unknown",
+		"--fail-on-unknown",
+		"--fail-on-epss", "0.75",
+		"--fail-on-unassessed",
+		"--min-coverage", "95",
+		"--min-epss", "0.2",
+		"--timeout", "45",
+		"--no-color",
+	})
+	if err != nil {
+		t.Fatalf("ParseArgs failed: %v", err)
+	}
+
+	m := NewModel(context.Background(), opts, cli.ScanDependencies{})
+	built, err := m.buildOptions()
+	if err != nil {
+		t.Fatalf("buildOptions failed: %v", err)
+	}
+
+	if built.ConfigPath != "custom.yaml" ||
+		built.CacheDir != "/tmp/vigil-cache" ||
+		built.CacheTTL != 12*time.Hour ||
+		built.Baseline != "prev.json" ||
+		!built.FailOnNewOnly ||
+		!built.ExcludeTestProjects ||
+		!built.QuickWinsOnly ||
+		!built.FilterAffectsPolicy ||
+		!built.Licenses ||
+		len(built.FailOnLicense) != 2 ||
+		!built.FailOnUnknown ||
+		built.FailOnEPSS != 0.75 ||
+		!built.FailOnUnassessed ||
+		built.MinCoverage != 95 ||
+		built.MinEPSS != 0.2 ||
+		built.TimeoutSeconds != 45 {
+		t.Fatalf("buildOptions did not preserve all CLI options: %+v", built)
+	}
+
+	// Verify scrollable config viewport on a compact 24-row terminal
+	m.height = 24
+	topView := m.View()
+	if !strings.Contains(topView, "Scope & Discovery") || !strings.Contains(topView, "more option(s) below") {
+		t.Errorf("expected section header and scroll-down indicator on 24-row terminal:\n%s", topView)
+	}
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.cfgScroll == 0 {
+		t.Errorf("expected cfgScroll to advance after PgDn")
+	}
+
+	// Verify validation catches invalid cache TTL and --fail-on-new-only without baseline
+	m.cacheTTLInput = "notaduration"
+	if _, err := m.buildOptions(); err == nil {
+		t.Errorf("expected error for invalid cache TTL")
+	}
+	m.cacheTTLInput = "6h"
+	m.baseline = ""
+	if _, err := m.buildOptions(); err == nil {
+		t.Errorf("expected error for Fail on New Only without Baseline Report")
+	}
+
+	// Verify live Results hotkeys 't' (Exclude Test Projects) and 'w' (Quick Wins Only)
+	m2 := NewModel(context.Background(), cli.Options{Target: ".", Ecosystem: "all", Format: "table", FailOn: "high"}, cli.ScanDependencies{})
+	m2.screen = screenResults
+	m2.groupBy = "finding"
+	m2.outcome = cli.ScanOutcome{
+		AllActiveFindings: []model.Finding{
+			{
+				Package:     model.FindingPackage{Ecosystem: model.EcosystemNuGet, Name: "ProdPatch", ResolvedVersion: "1.0.0"},
+				Advisory:    model.FindingAdvisory{ID: "GHSA-1"},
+				Severity:    model.SeverityInfo{Normalized: model.SeverityHigh},
+				IsFixable:   true,
+				UpgradeType: "patch",
+				TestOnly:    false,
+			},
+			{
+				Package:     model.FindingPackage{Ecosystem: model.EcosystemNuGet, Name: "ProdMajor", ResolvedVersion: "1.0.0"},
+				Advisory:    model.FindingAdvisory{ID: "GHSA-2"},
+				Severity:    model.SeverityInfo{Normalized: model.SeverityHigh},
+				IsFixable:   true,
+				UpgradeType: "major",
+				TestOnly:    false,
+			},
+			{
+				Package:     model.FindingPackage{Ecosystem: model.EcosystemNuGet, Name: "TestOnlyPatch", ResolvedVersion: "1.0.0"},
+				Advisory:    model.FindingAdvisory{ID: "GHSA-3"},
+				Severity:    model.SeverityInfo{Normalized: model.SeverityHigh},
+				IsFixable:   true,
+				UpgradeType: "patch",
+				TestOnly:    true,
+			},
+		},
+	}
+	m2.recomputeResultsView()
+	if len(m2.filteredFindings) != 3 {
+		t.Fatalf("expected 3 findings initially, got %d", len(m2.filteredFindings))
+	}
+	m2, _ = sendKey(m2, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	if len(m2.filteredFindings) != 2 {
+		t.Fatalf("expected 2 findings after pressing 't' (exclude test projects), got %d", len(m2.filteredFindings))
+	}
+	m2, _ = sendKey(m2, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
+	if len(m2.filteredFindings) != 1 || m2.filteredFindings[0].Package.Name != "ProdPatch" {
+		t.Fatalf("expected only ProdPatch after pressing 'w' (quick wins only), got %+v", m2.filteredFindings)
+	}
+}

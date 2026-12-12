@@ -24,7 +24,7 @@
 
 ## Building
 
-Requires Go 1.24+.
+Requires Go 1.25+ (see `go.mod`).
 
 ```powershell
 # Windows
@@ -64,7 +64,7 @@ Running `vigil` with no subcommand (or `vigil <target>`) launches the interactiv
 
 Key TUI controls inside the Results Explorer:
 - `1`–`5`: Instant severity filter (`1`=ALL, `2`=LOW+, `3`=MED+, `4`=HIGH+, `5`=CRITICAL)
-- `f` / `u` / `p` / `d`: Toggle Fixable-Only, Unfixable-Only, Prod-Only (exclude dev), Direct-Only
+- `f` / `u` / `w` / `p` / `t` / `d` / `x`: Toggle Fixable-Only, Unfixable-Only, Quick-Wins-Only, Prod-Only, Exclude-Test-Projects, Direct-Only, KEV-Only
 - `g` / `o`: Cycle Group By (`package` / `finding` / `project`) and Sort (`cvss` / `count` / `package`)
 - `/`: Live search across package names, versions, GHSA/CVE IDs, summaries, and paths
 - `Enter`: Inspect full CVSS vector, aliases, transitive `Introduced By` dependency chains, affected locations, and upgrade candidates
