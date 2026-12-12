@@ -17,6 +17,11 @@ type CachedProvider struct {
 	VerboseLog func(format string, args ...any)
 }
 
+// coordNamespace is versioned so that match lists written by a release with a
+// query bug are not reused. v2: earlier GHSA batches cached "no advisories" for
+// every package but the last.
+const coordNamespace = "advisory-coord-v2"
+
 type cachedCoordEntry struct {
 	AdvisoryIDs []string `json:"advisoryIds"`
 }
@@ -56,7 +61,7 @@ func (p *CachedProvider) QueryAdvisories(ctx context.Context, coords []model.Pac
 	for _, c := range uniqueCoords {
 		ck := coordCacheKey(providerKey, c)
 		var entry cachedCoordEntry
-		if !p.Store.Get("advisory-coord", ck, &entry) {
+		if !p.Store.Get(coordNamespace, ck, &entry) {
 			misses = append(misses, c)
 			continue
 		}
@@ -118,7 +123,7 @@ func (p *CachedProvider) QueryAdvisories(ctx context.Context, coords []model.Pac
 			if ids == nil {
 				ids = []string{}
 			}
-			if setErr := p.Store.Set("advisory-coord", ck, cachedCoordEntry{AdvisoryIDs: ids}); setErr != nil && p.VerboseLog != nil {
+			if setErr := p.Store.Set(coordNamespace, ck, cachedCoordEntry{AdvisoryIDs: ids}); setErr != nil && p.VerboseLog != nil {
 				p.VerboseLog("advisory cache write skipped for %s@%s: %v", c.Name, c.ResolvedVersion, setErr)
 			}
 		}

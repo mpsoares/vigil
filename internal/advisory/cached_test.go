@@ -85,3 +85,28 @@ func TestCachedProvider_HitExpiryCorrupt(t *testing.T) {
 		t.Fatalf("expected 3 upstream calls after corruption, got %d", inner.calls)
 	}
 }
+
+// Before GHSA batches sent affects[], every package but the last in a batch was
+// cached as having no advisories. Those entries must not survive an upgrade.
+func TestCachedProvider_IgnoresCoordEntriesFromBeforeBatchFix(t *testing.T) {
+	st := cache.New(t.TempDir(), time.Hour)
+	coord := model.PackageCoordinate{Ecosystem: model.EcosystemNPM, Name: "lodash", ResolvedVersion: "4.17.20"}
+	inner := &countingProvider{
+		res: QueryResult{
+			Matches:    map[model.PackageCoordinate][]string{coord: {"GHSA-test-stale"}},
+			Advisories: map[string]Record{"GHSA-test-stale": {ID: "GHSA-test-stale"}},
+		},
+	}
+	// An empty match list under the namespace earlier releases wrote to.
+	if err := st.Set("advisory-coord", coordCacheKey("mockosv", coord), cachedCoordEntry{AdvisoryIDs: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := NewCachedProvider(inner, st, nil).QueryAdvisories(context.Background(), []model.PackageCoordinate{coord})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inner.calls != 1 || len(res.Matches[coord]) != 1 {
+		t.Fatalf("stale entry was served: calls=%d matches=%v", inner.calls, res.Matches[coord])
+	}
+}
