@@ -44,21 +44,39 @@ func IsTestProject(projectPath string) bool {
 		}
 		if i < len(segs)-1 {
 			switch seg {
-			case "test", "tests", "__tests__", "spec", "specs", "unittests", "integrationtests", "testcontext":
+			case "test", "tests", "__tests__", "spec", "specs", "e2e", "testing",
+				"unittests", "unittest", "integrationtests", "integrationtest",
+				"functionaltests", "acceptancetests", "e2etests", "endtoendtests",
+				"testcontext", "testhelpers", "testutils":
 				return true
 			}
-			if strings.HasSuffix(seg, ".test") || strings.HasSuffix(seg, ".tests") ||
-				strings.HasSuffix(seg, ".unittests") || strings.HasSuffix(seg, ".integrationtests") ||
+			if strings.HasPrefix(seg, "test.") || strings.HasPrefix(seg, "tests.") ||
+				strings.HasSuffix(seg, ".test") || strings.HasSuffix(seg, ".tests") ||
+				strings.HasSuffix(seg, "_test") || strings.HasSuffix(seg, "_tests") ||
+				strings.HasSuffix(seg, "-test") || strings.HasSuffix(seg, "-tests") ||
+				strings.HasSuffix(seg, ".unittest") || strings.HasSuffix(seg, ".unittests") ||
+				strings.HasSuffix(seg, ".integrationtest") || strings.HasSuffix(seg, ".integrationtests") ||
+				strings.HasSuffix(seg, ".functionaltests") || strings.HasSuffix(seg, ".acceptancetests") ||
+				strings.HasSuffix(seg, ".e2etests") || strings.HasSuffix(seg, ".testing") ||
+				strings.HasSuffix(seg, "unittests") || strings.HasSuffix(seg, "integrationtests") ||
+				strings.HasSuffix(seg, "functionaltests") || strings.HasSuffix(seg, "acceptancetests") ||
+				strings.HasSuffix(seg, "e2etests") ||
 				strings.Contains(seg, "testclient") || strings.Contains(seg, "testservice") ||
-				strings.Contains(seg, "testdbcontext") {
+				strings.Contains(seg, "testdbcontext") || strings.Contains(seg, "testhelpers") ||
+				strings.Contains(seg, "testutils") {
 				return true
 			}
 		} else {
 			base := strings.TrimSuffix(seg, path.Ext(seg))
-			if strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".tests") ||
+			if strings.HasPrefix(base, "test.") || strings.HasPrefix(base, "tests.") ||
+				strings.HasSuffix(base, ".test") || strings.HasSuffix(base, ".tests") ||
+				strings.HasSuffix(base, "_test") || strings.HasSuffix(base, "_tests") ||
+				strings.HasSuffix(base, "-test") || strings.HasSuffix(base, "-tests") ||
 				strings.HasSuffix(base, "tests") || strings.HasSuffix(base, "test") ||
+				strings.HasSuffix(base, ".testing") ||
 				strings.Contains(base, "testclient") || strings.Contains(base, "testservice") ||
-				strings.Contains(base, "testdbcontext") {
+				strings.Contains(base, "testdbcontext") || strings.Contains(base, "testhelpers") ||
+				strings.Contains(base, "testutils") {
 				return true
 			}
 		}
@@ -197,13 +215,31 @@ func FilterFindings(findings []model.Finding, opts FilterOptions) []model.Findin
 		if opts.MinEPSS > 0 && (f.ThreatIntel == nil || f.ThreatIntel.EPSSScore == nil || *f.ThreatIntel.EPSSScore < opts.MinEPSS) {
 			continue
 		}
+		if opts.ExcludeTestProjects {
+			if f.TestOnly {
+				continue
+			}
+			if len(f.Locations) > 0 {
+				prodLocs := make([]model.FindingLocation, 0, len(f.Locations))
+				for _, loc := range f.Locations {
+					if loc.IsTestProject || IsTestProject(loc.ProjectPath) {
+						continue
+					}
+					prodLocs = append(prodLocs, loc)
+				}
+				if len(prodLocs) == 0 {
+					continue
+				}
+				if len(prodLocs) < len(f.Locations) {
+					f.Locations = prodLocs
+					f.DependencyContext, f.DependencyPath = summarizeLocationContext(prodLocs)
+				}
+			}
+		}
 		if opts.ProdOnly && f.DependencyContext.IsDev != nil && *f.DependencyContext.IsDev {
 			continue
 		}
 		if opts.ExcludeOptional && f.DependencyContext.IsOptional != nil && *f.DependencyContext.IsOptional {
-			continue
-		}
-		if opts.ExcludeTestProjects && f.TestOnly {
 			continue
 		}
 		if opts.QuickWinsOnly && (!f.IsFixable || (f.UpgradeType != "patch" && f.UpgradeType != "minor")) {
@@ -669,10 +705,13 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 				DependencyContext: o.DependencyContext,
 				IsDev:             o.IsDev,
 				IsOptional:        o.IsOptional,
-				IsTestProject:     IsTestProject(o.ProjectPath),
+				IsTestProject:     o.IsTestProject || IsTestProject(o.ProjectPath),
 				DependencyPath:    dp,
 			}
 			continue
+		}
+		if o.IsTestProject {
+			existing.IsTestProject = true
 		}
 		if o.DependencyContext == model.DepDirect {
 			existing.DependencyContext = model.DepDirect
@@ -712,18 +751,27 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 		return a.LocalAlias < b.LocalAlias
 	})
 
+	depCtx, bestPath := summarizeLocationContext(locations)
+	pkgAlias := ""
+	for _, loc := range locations {
+		if loc.LocalAlias != "" && pkgAlias == "" {
+			pkgAlias = loc.LocalAlias
+			break
+		}
+	}
+
+	return locations, pkgAlias, depCtx, bestPath
+}
+
+func summarizeLocationContext(locations []model.FindingLocation) (model.FindingDependencyContext, []string) {
 	rel := model.DepUnknown
 	hasDevInfo := false
 	allDev := true
 	hasOptInfo := false
 	allOpt := true
-	pkgAlias := ""
 	var bestPath []string
 
 	for _, loc := range locations {
-		if loc.LocalAlias != "" && pkgAlias == "" {
-			pkgAlias = loc.LocalAlias
-		}
 		if loc.DependencyContext == model.DepDirect {
 			rel = model.DepDirect
 		} else if rel == model.DepUnknown && loc.DependencyContext == model.DepTransitive {
@@ -757,8 +805,7 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 	if hasOptInfo {
 		depCtx.IsOptional = model.BoolPtr(allOpt)
 	}
-
-	return locations, pkgAlias, depCtx, bestPath
+	return depCtx, bestPath
 }
 
 func isShorterPath(a, b []string) bool {

@@ -21,6 +21,7 @@ type NuGetProjectInfo struct {
 	ProjectName                    string
 	IsSDKStyle                     bool
 	HasPackageReferences           bool
+	IsTestProject                  bool
 	ManagePackageVersionsCentrally bool
 	BaseIntermediateOutputPath     string
 	PropsBaseDir                   string
@@ -53,6 +54,7 @@ type xmlPropertyGroup struct {
 	TargetFrameworks               string `xml:"TargetFrameworks"`
 	BaseIntermediateOutputPath     string `xml:"BaseIntermediateOutputPath"`
 	ManagePackageVersionsCentrally string `xml:"ManagePackageVersionsCentrally"`
+	IsTestProject                  string `xml:"IsTestProject"`
 }
 
 type xmlItemGroup struct {
@@ -97,6 +99,7 @@ func InspectNuGetProject(csprojPath, rootDir string) (NuGetProjectInfo, error) {
 		info.IsSDKStyle = true
 	}
 
+	explicitTestFlag := ""
 	for _, pg := range proj.PropertyGroups {
 		if v := strings.TrimSpace(pg.BaseIntermediateOutputPath); v != "" {
 			info.BaseIntermediateOutputPath = v
@@ -104,6 +107,9 @@ func InspectNuGetProject(csprojPath, rootDir string) (NuGetProjectInfo, error) {
 		}
 		if strings.EqualFold(strings.TrimSpace(pg.ManagePackageVersionsCentrally), "true") {
 			info.ManagePackageVersionsCentrally = true
+		}
+		if v := strings.TrimSpace(pg.IsTestProject); v != "" {
+			explicitTestFlag = strings.ToLower(v)
 		}
 		if tf := strings.TrimSpace(pg.TargetFramework); tf != "" {
 			info.TargetFrameworks = append(info.TargetFrameworks, tf)
@@ -117,10 +123,21 @@ func InspectNuGetProject(csprojPath, rootDir string) (NuGetProjectInfo, error) {
 		}
 	}
 
+	hasTestFrameworkRef := false
 	for _, ig := range proj.ItemGroups {
 		if len(ig.PackageReferences) > 0 {
 			info.HasPackageReferences = true
 		}
+		for _, pr := range ig.PackageReferences {
+			name := strings.ToLower(strings.TrimSpace(pr.Include))
+			switch name {
+			case "microsoft.net.test.sdk", "xunit", "xunit.v3", "nunit", "mstest.testframework", "mstest.sdk":
+				hasTestFrameworkRef = true
+			}
+		}
+	}
+	if explicitTestFlag == "true" || (explicitTestFlag != "false" && hasTestFrameworkRef) {
+		info.IsTestProject = true
 	}
 
 	// Search upward for Directory.Build.props and Directory.Packages.props

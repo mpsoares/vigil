@@ -121,6 +121,7 @@ type PackageOccurrence struct {
 	LicenseTier       string            `json:"licenseTier,omitempty"`
 	IsDev             *bool             `json:"isDev,omitempty"`
 	IsOptional        *bool             `json:"isOptional,omitempty"`
+	IsTestProject     bool              `json:"isTestProject,omitempty"`
 }
 
 // InventoryFile captures integrity metadata for each parsed inventory file.

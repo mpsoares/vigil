@@ -244,3 +244,31 @@ func TestNPM_LockfileV3_TransitiveChain_Nested_Workspace_Cycle(t *testing.T) {
 		t.Errorf("cyc-b path = %v, want %v", byName["cyc-b"].DependencyPath, wantCycB)
 	}
 }
+
+func TestInspectNuGetProject_DetectsTestProjectMetadata(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Explicit <IsTestProject>true</IsTestProject> even without "Test" in name
+	p1 := filepath.Join(dir, "QA.Harness.csproj")
+	_ = os.WriteFile(p1, []byte(`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><IsTestProject>true</IsTestProject></PropertyGroup></Project>`), 0o600)
+	info1, err := InspectNuGetProject(p1, dir)
+	if err != nil || !info1.IsTestProject {
+		t.Fatalf("expected IsTestProject=true for explicit property, got %+v err=%v", info1, err)
+	}
+
+	// 2. Microsoft.NET.Test.Sdk PackageReference
+	p2 := filepath.Join(dir, "Specs.csproj")
+	_ = os.WriteFile(p2, []byte(`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.10.0" /></ItemGroup></Project>`), 0o600)
+	info2, err := InspectNuGetProject(p2, dir)
+	if err != nil || !info2.IsTestProject {
+		t.Fatalf("expected IsTestProject=true for Microsoft.NET.Test.Sdk reference, got %+v err=%v", info2, err)
+	}
+
+	// 3. Explicit <IsTestProject>false</IsTestProject> overrides SDK ref
+	p3 := filepath.Join(dir, "SharedHelper.csproj")
+	_ = os.WriteFile(p3, []byte(`<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework><IsTestProject>false</IsTestProject></PropertyGroup><ItemGroup><PackageReference Include="xunit" Version="2.7.0" /></ItemGroup></Project>`), 0o600)
+	info3, err := InspectNuGetProject(p3, dir)
+	if err != nil || info3.IsTestProject {
+		t.Fatalf("expected IsTestProject=false when explicitly disabled, got %+v err=%v", info3, err)
+	}
+}

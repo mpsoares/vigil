@@ -656,6 +656,18 @@ func (m *Model) visibleLicenseItems() []model.LicenseInventoryItem {
 		if m.directOnly && it.Relationship != model.DepDirect {
 			continue
 		}
+		if m.excludeTestProjects && len(it.Projects) > 0 {
+			prodProjs := make([]string, 0, len(it.Projects))
+			for _, p := range it.Projects {
+				if !engine.IsTestProject(p) {
+					prodProjs = append(prodProjs, p)
+				}
+			}
+			if len(prodProjs) == 0 {
+				continue
+			}
+			it.Projects = prodProjs
+		}
 		if q != "" &&
 			!strings.Contains(strings.ToLower(it.Name), q) &&
 			!strings.Contains(strings.ToLower(it.ResolvedVersion), q) &&

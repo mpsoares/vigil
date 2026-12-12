@@ -320,6 +320,11 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 				})
 				continue
 			}
+			if info.IsTestProject {
+				for i := range parsed.Occurrences {
+					parsed.Occurrences[i].IsTestProject = true
+				}
+			}
 			res.AssessedFiles = append(res.AssessedFiles, parsed.InventoryFile)
 			res.Occurrences = append(res.Occurrences, parsed.Occurrences...)
 			res.Coverage.UnresolvedItems = append(res.Coverage.UnresolvedItems, parsed.Unresolved...)
@@ -354,6 +359,11 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 					Message: parseErr.Error(),
 				})
 				continue
+			}
+			if info.IsTestProject {
+				for i := range parsed.Occurrences {
+					parsed.Occurrences[i].IsTestProject = true
+				}
 			}
 			res.AssessedFiles = append(res.AssessedFiles, parsed.InventoryFile)
 			res.Occurrences = append(res.Occurrences, parsed.Occurrences...)
