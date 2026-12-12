@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -255,7 +256,7 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 					FromVersion: ed.fromVer,
 					ToVersion:   ed.toVer,
 					Action:      action,
-					Applied:     !opts.DryRun,
+					Applied:     false,
 				})
 			}
 		}
@@ -267,6 +268,14 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 
 	if opts.DryRun || len(newContents) == 0 {
 		return res, nil
+	}
+	var snapshot *restoreSnapshot
+	if opts.Verify && opts.RollbackOnFailure {
+		var err error
+		snapshot, err = captureRestoreSnapshot(rootDir, affectedNuGetProjects, filePaths)
+		if err != nil {
+			return res, fmt.Errorf("snapshot before verification: %w", err)
+		}
 	}
 
 	// Optional git branch creation before writing files
@@ -286,11 +295,21 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 			continue
 		}
 		if err := render.WriteFileAtomic(fp, data); err != nil {
-			rollbackFiles(writtenPaths, originalContents)
-			res.RolledBack = true
-			return res, fmt.Errorf("write %q: %w", fp, err)
+			rollbackErr := rollbackFiles(writtenPaths, originalContents)
+			res.RolledBack = rollbackErr == nil
+			if res.RolledBack {
+				for i := range res.Changes {
+					res.Changes[i].Applied = false
+				}
+			}
+			return res, errors.Join(fmt.Errorf("write %q: %w", fp, err), rollbackErr)
 		}
 		writtenPaths = append(writtenPaths, fp)
+		for i := range res.Changes {
+			if res.Changes[i].FilePath == inventory.DisplayPath(rootDir, fp) {
+				res.Changes[i].Applied = true
+			}
+		}
 	}
 
 	// Optional verification via `dotnet restore` + `dotnet build`
@@ -333,7 +352,9 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 		}
 
 		if verifyFailed && opts.RollbackOnFailure {
-			rollbackFiles(writtenPaths, originalContents)
+			if err := snapshot.restore(); err != nil {
+				return res, fmt.Errorf("verification failed; rollback incomplete: %w", err)
+			}
 			res.RolledBack = true
 			for i := range res.Changes {
 				res.Changes[i].Applied = false
@@ -348,12 +369,16 @@ func Apply(ctx context.Context, report model.AssessmentReport, opts Options) (Re
 	return res, nil
 }
 
-func rollbackFiles(paths []string, originals map[string][]byte) {
+func rollbackFiles(paths []string, originals map[string][]byte) error {
+	var errs []error
 	for _, p := range paths {
 		if orig, ok := originals[p]; ok {
-			_ = render.WriteFileAtomic(p, orig)
+			if err := render.WriteFileAtomic(p, orig); err != nil {
+				errs = append(errs, fmt.Errorf("restore %q: %w", p, err))
+			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 func trimErrMsg(err error, stderr string) string {

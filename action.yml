@@ -10,7 +10,7 @@ inputs:
     required: false
     default: "."
   version:
-    description: "vigil release tag to download (e.g., v2.0.0) or 'source' to build from this action repo"
+    description: "vigil release tag to download (e.g., v2.0.1) or 'source' to build from this action repo"
     required: false
     default: "source"
   fail-on:

@@ -15,6 +15,11 @@
 - Clean results ("No known vulnerabilities found") are always qualified by scanned scope, advisory source, and UTC assessment timestamp.
 - By default, `vigil` performs **zero repository execution** and mutates **zero files** inside the scanned directory.
 
+## v2.0.1 corrections
+
+- OCI archives follow `index.json` and the selected image manifest's layer order instead of sorting blobs by digest. Nested indexes are supported; the first supported image in index order is selected, as with the first image in Docker-save archives. Other platforms, unreferenced blobs, and attestation manifests are not merged. SHA-256 references and layer sizes are checked; missing, corrupt, or unsupported layers fail the assessment. Layers support tar/gzip and lower-layer whiteouts.
+- `apply-fix --verify --rollback-on-failure` snapshots manifests and NuGet restore files before editing, including assets, lockfiles, `.nuget.*` files, custom restore paths, and referenced projects. Failed verification restores existing files and removes newly generated restore files. Unresolved custom restore paths fail before edits; rollback errors are reported rather than claiming success. Build outputs and the package download cache are outside this rollback.
+
 ## Supported Inputs
 
 | Ecosystem | Supported Inputs | Unsupported (Explicitly Reported) |
@@ -199,7 +204,7 @@ Key TUI controls inside the Results Explorer:
 | `--deny-license <spdx>` | _(none)_ | Explicit comma-separated SPDX license deny-list (auto-enables `--licenses`) |
 
 ### CI Integrations & Container Image
-- **GitHub Action:** Reference `mpsoares/vigil@v2.0.0` via the root [action.yml](action.yml) to run scans, post/update sticky PR comments (`<!-- vigil-pr-comment -->`), and upload SARIF 2.1.0 to GitHub Code Scanning.
+- **GitHub Action:** Reference `mpsoares/vigil@v2.0.1` via the root [action.yml](action.yml) to run scans, post/update sticky PR comments (`<!-- vigil-pr-comment -->`), and upload SARIF 2.1.0 to GitHub Code Scanning.
 - **Azure DevOps Task:** Package and install [ci/azure-devops](ci/azure-devops/vss-extension.json) for native `CodeAnalysisLogs` SARIF upload and sticky ADO Pull Request comment threads.
 - **Container Image:** Multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image built from [Dockerfile](Dockerfile) and published to `ghcr.io/mpsoares/vigil` with CycloneDX SBOM and GitHub build-provenance attestations.
 

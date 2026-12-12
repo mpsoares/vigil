@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/mpsoares/vigil/internal/model"
@@ -94,24 +93,30 @@ func parseContainerTarball(tarPath string) (ContainerParseResult, error) {
 	// Check Docker save manifest.json layers in order (base -> top)
 	if manBytes, ok := topFiles["manifest.json"]; ok {
 		var manifests []dockerManifestEntry
-		if json.Unmarshal(manBytes, &manifests) == nil && len(manifests) > 0 {
-			for _, layerPath := range manifests[0].Layers {
-				normLayer := cleanTarPath(layerPath)
-				if layerData, exists := topFiles[normLayer]; exists {
-					applyLayerInteresting(vfs, layerData, interesting)
-				}
+		if err := json.Unmarshal(manBytes, &manifests); err != nil || len(manifests) == 0 {
+			return ContainerParseResult{}, fmt.Errorf("invalid Docker image manifest")
+		}
+		for _, layerPath := range manifests[0].Layers {
+			layerData, exists := topFiles[cleanTarPath(layerPath)]
+			if !exists {
+				return ContainerParseResult{}, fmt.Errorf("missing Docker layer %q", layerPath)
+			}
+			if err := applyLayerInteresting(vfs, layerData, interesting); err != nil {
+				return ContainerParseResult{}, fmt.Errorf("read Docker layer %q: %w", layerPath, err)
 			}
 		}
-	} else {
-		// Fallback: inspect any .tar or .tar.gz blob entries (OCI layout or layer archive)
-		keys := make([]string, 0, len(topFiles))
-		for k := range topFiles {
-			keys = append(keys, k)
+	} else if index, ok := topFiles["index.json"]; ok {
+		layers, err := ociImageLayers(topFiles, index, 0)
+		if err != nil {
+			return ContainerParseResult{}, err
 		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if strings.HasSuffix(k, ".tar") || strings.HasSuffix(k, ".tar.gz") || strings.HasSuffix(k, ".tgz") || strings.HasPrefix(k, "blobs/sha256/") {
-				applyLayerInteresting(vfs, topFiles[k], interesting)
+		for _, descriptor := range layers {
+			layer, err := readOCIBlob(topFiles, descriptor)
+			if err != nil {
+				return ContainerParseResult{}, err
+			}
+			if err := applyLayerInteresting(vfs, layer, interesting); err != nil {
+				return ContainerParseResult{}, fmt.Errorf("read OCI layer %q: %w", descriptor.Digest, err)
 			}
 		}
 	}
@@ -132,22 +137,33 @@ func parseContainerTarball(tarPath string) (ContainerParseResult, error) {
 	return ContainerParseResult{}, fmt.Errorf("no Alpine (/lib/apk/db/installed) or Debian (/var/lib/dpkg/status) package DB found in %q", tarPath)
 }
 
-func applyLayerInteresting(vfs map[string][]byte, layerBytes []byte, interesting func(string) bool) {
+func applyLayerInteresting(vfs map[string][]byte, layerBytes []byte, interesting func(string) bool) error {
 	entries, err := extractTarEntries(layerBytes)
 	if err != nil {
-		return
+		return err
 	}
-	for k, data := range entries {
+	// Whiteouts remove lower-layer entries, never files added by this layer.
+	// Process them first so map iteration order cannot change the final image.
+	for k := range entries {
 		base := path.Base(k)
 		if strings.HasPrefix(base, ".wh.") {
 			target := path.Join(path.Dir(k), strings.TrimPrefix(base, ".wh."))
-			delete(vfs, target)
-			continue
+			if base == ".wh..wh..opq" {
+				target = path.Dir(k)
+			}
+			for existing := range vfs {
+				if existing == target || target == "." || strings.HasPrefix(existing, target+"/") {
+					delete(vfs, existing)
+				}
+			}
 		}
-		if interesting(k) {
+	}
+	for k, data := range entries {
+		if !strings.HasPrefix(path.Base(k), ".wh.") && interesting(k) {
 			vfs[k] = data
 		}
 	}
+	return nil
 }
 
 func extractTarEntries(raw []byte) (map[string][]byte, error) {
