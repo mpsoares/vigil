@@ -79,7 +79,7 @@ jobs:
 
           # Generate CycloneDX 1.5 SBOM for the vigil Go module itself
           python3 - "${VERSION}" <<'PY' > "dist/vigil_${VERSION}.cdx.json"
-          import json, subprocess, sys, datetime
+          import json, subprocess, sys, datetime, uuid
           ver = sys.argv[1].lstrip("v")
           raw = subprocess.check_output(["go", "list", "-m", "-json", "all"], text=True)
           dec, idx, mods = json.JSONDecoder(), 0, []
@@ -99,8 +99,10 @@ jobs:
               purl = f"pkg:golang/{p}@{v}"
               comps.append({"type": "library", "bom-ref": purl, "name": p, "version": v, "purl": purl})
           bom = {
+              "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
               "bomFormat": "CycloneDX",
               "specVersion": "1.5",
+              "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, f'https://github.com/mpsoares/vigil/releases/tag/v{ver}')}",
               "version": 1,
               "metadata": {
                   "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -124,7 +126,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-sbom@v2
         with:
-          subject-path: 'dist/vigil_*.zip,dist/vigil_*.tar.gz'
+          subject-path: |
+            dist/vigil_*.zip
+            dist/vigil_*.tar.gz
           sbom-path: 'dist/vigil_${{ github.ref_name }}.cdx.json'
 
       - name: Retain archives for manual build runs
