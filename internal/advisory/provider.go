@@ -35,13 +35,13 @@ type RawRange struct {
 
 // RawAffected represents a single affected package entry inside an advisory record.
 type RawAffected struct {
-	Ecosystem         string         `json:"ecosystem"`
-	PackageName       string         `json:"packageName"`
-	Ranges            []RawRange     `json:"ranges"`
-	Severity          []RawSeverity  `json:"severity,omitempty"`
-	DatabaseSeverity  string         `json:"databaseSeverity,omitempty"`
-	EcosystemSeverity string         `json:"ecosystemSeverity,omitempty"`
-	DatabaseSource    string         `json:"databaseSource,omitempty"`
+	Ecosystem         string        `json:"ecosystem"`
+	PackageName       string        `json:"packageName"`
+	Ranges            []RawRange    `json:"ranges"`
+	Severity          []RawSeverity `json:"severity,omitempty"`
+	DatabaseSeverity  string        `json:"databaseSeverity,omitempty"`
+	EcosystemSeverity string        `json:"ecosystemSeverity,omitempty"`
+	DatabaseSource    string        `json:"databaseSource,omitempty"`
 }
 
 // Record is a hydrated vulnerability advisory with full provenance.

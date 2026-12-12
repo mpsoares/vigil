@@ -24,10 +24,10 @@ import (
 )
 
 type mockOSVSpec struct {
-	batchMatches  map[string][]string          // key: "Ecosystem:Name@Version" -> vuln IDs
+	batchMatches  map[string][]string            // key: "Ecosystem:Name@Version" -> vuln IDs
 	paginated     map[string]map[string][]string // key: "Ecosystem:Name@Version" -> token -> vuln IDs
-	vulns         map[string]map[string]any    // vuln ID -> full OSV JSON map
-	failHydrate   map[string]int               // vuln ID -> HTTP status code
+	vulns         map[string]map[string]any      // vuln ID -> full OSV JSON map
+	failHydrate   map[string]int                 // vuln ID -> HTTP status code
 	batch429Count int32
 }
 
@@ -653,8 +653,8 @@ func TestAcceptance11_FormatParityAndDeterminism(t *testing.T) {
 }`)
 	srv, _, _ := startMockOSV(t, mockOSVSpec{
 		batchMatches: map[string][]string{
-			"npm:lodash@4.17.20":      {"GHSA-35jh-r3h4-6jhm"},
-			"npm:excluded-pkg@1.0.0":  {"GHSA-SHOULD-NOT-APPEAR"},
+			"npm:lodash@4.17.20":     {"GHSA-35jh-r3h4-6jhm"},
+			"npm:excluded-pkg@1.0.0": {"GHSA-SHOULD-NOT-APPEAR"},
 		},
 		vulns: map[string]map[string]any{
 			"GHSA-35jh-r3h4-6jhm": {

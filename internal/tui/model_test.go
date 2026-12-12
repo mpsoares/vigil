@@ -241,3 +241,99 @@ func TestTUI_Config_Scan_Filters_Detail_Coverage_And_Export(t *testing.T) {
 		t.Errorf("expected help overlay closed")
 	}
 }
+
+func TestTUI_DetailView_ShowsIntroducedByChain(t *testing.T) {
+	opts := cli.Options{Target: ".", Ecosystem: "all", Format: "table", FailOn: "high"}
+	m := NewModel(context.Background(), opts, cli.ScanDependencies{})
+	m.screen = screenDetail
+	m.groupBy = "finding"
+	m.width = 120
+	m.height = 40
+	m.filteredFindings = []model.Finding{
+		{
+			Package: model.FindingPackage{
+				Ecosystem:       model.EcosystemNuGet,
+				Name:            "VulnLeaf",
+				ResolvedVersion: "0.4.1",
+			},
+			DependencyContext: model.FindingDependencyContext{Relationship: model.DepTransitive},
+			DependencyPath:    []string{"OrdersApi.csproj", "DirectPkg@1.2.3", "VulnLeaf@0.4.1"},
+			Locations: []model.FindingLocation{
+				{
+					ProjectPath:       "src/OrdersApi/OrdersApi.csproj",
+					Context:           "net8.0",
+					InventoryPath:     "src/OrdersApi/obj/project.assets.json",
+					DependencyContext: model.DepTransitive,
+					DependencyPath:    []string{"OrdersApi.csproj", "DirectPkg@1.2.3", "VulnLeaf@0.4.1"},
+				},
+			},
+			Advisory: model.FindingAdvisory{ID: "GHSA-chain-1", Summary: "Transitive vuln"},
+			Severity: model.SeverityInfo{Normalized: model.SeverityHigh},
+		},
+	}
+	view := m.View()
+	if !strings.Contains(view, "Introduced By: OrdersApi.csproj -> DirectPkg@1.2.3 -> VulnLeaf@0.4.1") {
+		t.Errorf("expected detail view to display Introduced By chain, got:\n%s", view)
+	}
+}
+
+func TestTUI_LicensesTab_And_DetailLicenseLine(t *testing.T) {
+	opts := cli.Options{Target: ".", Ecosystem: "all", Format: "table", FailOn: "high", Licenses: true}
+	m := NewModel(context.Background(), opts, cli.ScanDependencies{})
+	m.screen = screenResults
+	m.groupBy = "finding"
+	m.width = 120
+	m.height = 40
+	m.outcome = cli.ScanOutcome{
+		Report: model.AssessmentReport{
+			AssessmentStatus: model.AssessmentComplete,
+			PolicyStatus:     model.PolicyFail,
+			Coverage:         model.CoverageSummary{Discovered: 1, Assessed: 1, CoveragePercent: 100},
+			Licenses: &model.LicenseSummary{
+				TotalPackages: 2,
+				ByTier:        model.LicenseTierCounts{Permissive: 1, StrongCopyleft: 1},
+				Packages: []model.LicenseInventoryItem{
+					{Ecosystem: model.EcosystemNPM, Name: "gpl-pkg", ResolvedVersion: "1.0.0", License: "GPL-3.0", Tier: "strong-copyleft", Relationship: model.DepDirect, Projects: []string{"package.json"}},
+					{Ecosystem: model.EcosystemNPM, Name: "mit-pkg", ResolvedVersion: "2.0.0", License: "MIT", Tier: "permissive", Relationship: model.DepTransitive, Projects: []string{"package.json"}},
+				},
+			},
+		},
+		AllActiveFindings: []model.Finding{
+			{
+				Package:           model.FindingPackage{Ecosystem: model.EcosystemNPM, Name: "gpl-pkg", ResolvedVersion: "1.0.0", License: "GPL-3.0", LicenseTier: "strong-copyleft"},
+				DependencyContext: model.FindingDependencyContext{Relationship: model.DepDirect},
+				Advisory:          model.FindingAdvisory{ID: "GHSA-lic-1", Summary: "Vuln in gpl-pkg"},
+				Severity:          model.SeverityInfo{Normalized: model.SeverityHigh},
+			},
+		},
+	}
+	m.recomputeResultsView()
+
+	// Check discrete License line in Finding Detail view
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	detail := m.View()
+	if !strings.Contains(detail, "License:       GPL-3.0 (strong-copyleft)") {
+		t.Errorf("expected Finding Detail to show discrete License line, got:\n%s", detail)
+	}
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+
+	// Press 'v' twice: Findings -> Coverage -> Licenses
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	if m.tab != tabCoverage {
+		t.Fatalf("expected tabCoverage, got %v", m.tab)
+	}
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'v'}})
+	if m.tab != tabLicenses {
+		t.Fatalf("expected tabLicenses, got %v", m.tab)
+	}
+	licView := m.View()
+	if !strings.Contains(licView, "gpl-pkg") || !strings.Contains(licView, "mit-pkg") {
+		t.Errorf("expected Licenses tab to show both packages:\n%s", licView)
+	}
+
+	// Press '2' to filter to Strong-Copyleft only -> only gpl-pkg remains
+	m, _ = sendKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	if len(m.visibleLicenseItems()) != 1 || m.visibleLicenseItems()[0].Name != "gpl-pkg" {
+		t.Fatalf("expected only gpl-pkg after pressing '2' on Licenses tab, got %+v", m.visibleLicenseItems())
+	}
+}

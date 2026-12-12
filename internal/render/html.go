@@ -63,6 +63,11 @@ func FormatHTML(report model.AssessmentReport) []byte {
 	}
 
 	// KPI Summary Table (email-safe layout)
+	if report.BaselineSummary != nil {
+		bs := report.BaselineSummary
+		fmt.Fprintf(&b, `<div style="background:#eff6ff;border-left:4px solid #2563eb;padding:10px 14px;margin-bottom:16px;border-radius:4px;color:#1e40af;font-size:13px;"><strong>Baseline Diff (%s):</strong> <strong>%d</strong> New &nbsp;|&nbsp; <strong>%d</strong> Existing &nbsp;|&nbsp; <strong>%d</strong> Resolved</div>`,
+			escHTML(bs.BaselinePath), bs.NewCount, bs.ExistingCount, bs.ResolvedCount)
+	}
 	b.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="8" style="border-collapse:separate;margin:0 -8px 18px -8px;"><tr>`)
 	writeKPICard(&b, "Critical", fmt.Sprintf("%d", report.Metrics.BySeverity.Critical), "#dc2626", "#fef2f2")
 	writeKPICard(&b, "High", fmt.Sprintf("%d", report.Metrics.BySeverity.High), "#ea580c", "#fff7ed")
@@ -96,6 +101,44 @@ func FormatHTML(report model.AssessmentReport) []byte {
 	b.WriteString(`<li>Re-run <code>vigil</code> to confirm exit code <code>0</code>:</li></ul>`)
 	fmt.Fprintf(&b, `<pre style="margin:0;padding:10px 12px;background:#0f172a;color:#e2e8f0;border-radius:4px;font-family:Consolas,Monaco,monospace;font-size:12px;overflow-x:auto;">%s</pre>`, escHTML(plan.VerifyCommand))
 	b.WriteString(`</div>`)
+
+	// Opt-in License Inventory Summary
+	if report.Licenses != nil {
+		lic := report.Licenses
+		b.WriteString(`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;">`)
+		fmt.Fprintf(&b, `<h3 style="margin:0 0 6px 0;font-size:14px;color:#0f172a;">License Inventory (%d packages)</h3>`, lic.TotalPackages)
+		fmt.Fprintf(&b, `<div style="font-size:12px;color:#334155;">Permissive: <strong>%d</strong> &nbsp;|&nbsp; Weak-Copyleft: <strong>%d</strong> &nbsp;|&nbsp; Strong-Copyleft: <strong>%d</strong> &nbsp;|&nbsp; Unknown: <strong>%d</strong></div>`,
+			lic.ByTier.Permissive, lic.ByTier.WeakCopyleft, lic.ByTier.StrongCopyleft, lic.ByTier.Unknown)
+		if len(lic.PolicyViolations) > 0 {
+			fmt.Fprintf(&b, `<div style="margin-top:8px;color:#991b1b;font-size:12px;"><strong>License Policy Violations (%d):</strong><ul style="margin:4px 0 0 0;padding-left:18px;">`, len(lic.PolicyViolations))
+			for _, v := range lic.PolicyViolations {
+				fmt.Fprintf(&b, `<li><strong>[%s]</strong> <code>%s@%s</code> (%s) &mdash; <code>%s</code></li>`,
+					escHTML(strings.ToUpper(v.Tier)), escHTML(v.Package), escHTML(v.ResolvedVersion), escHTML(string(v.Ecosystem)), escHTML(v.License))
+			}
+			b.WriteString(`</ul></div>`)
+		}
+		b.WriteString(`</div>`)
+	}
+
+	// Suppressed Findings & Expired Suppression Warnings
+	if len(report.SuppressedFindings) > 0 {
+		b.WriteString(`<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:12px 16px;margin-top:16px;">`)
+		fmt.Fprintf(&b, `<h3 style="margin:0 0 6px 0;font-size:14px;color:#334155;">Suppressed Findings (%d)</h3><ul style="margin:0;padding-left:18px;font-size:12px;color:#475569;">`, len(report.SuppressedFindings))
+		for _, sf := range report.SuppressedFindings {
+			fmt.Fprintf(&b, `<li><code>%s</code> on <code>%s@%s</code> — %s (expires <code>%s</code>, author: %s)</li>`,
+				escHTML(sf.Finding.Advisory.ID), escHTML(sf.Finding.Package.Name), escHTML(sf.Finding.Package.ResolvedVersion),
+				escHTML(sf.Reason), escHTML(sf.Expires), escHTML(sf.Author))
+		}
+		b.WriteString(`</ul></div>`)
+	}
+	if len(report.ExpiredSuppressions) > 0 {
+		b.WriteString(`<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:12px 16px;margin-top:16px;color:#92400e;">`)
+		fmt.Fprintf(&b, `<h3 style="margin:0 0 6px 0;font-size:14px;">Expired Suppressions Warning (%d)</h3><ul style="margin:0;padding-left:18px;font-size:12px;">`, len(report.ExpiredSuppressions))
+		for _, exp := range report.ExpiredSuppressions {
+			fmt.Fprintf(&b, `<li><strong>EXPIRED %s</strong> (<code>%s</code>): %s</li>`, escHTML(exp.Expires), escHTML(exp.ID), escHTML(exp.Message))
+		}
+		b.WriteString(`</ul></div>`)
+	}
 
 	// Operational Errors (e.g., failed dotnet restore or malformed lockfiles)
 	if len(report.OperationalErrors) > 0 {
@@ -163,14 +206,26 @@ func writeHTMLBucket(b *bytes.Buffer, title, subtitle, accentColor string, items
 		if item.TargetVersion != "" {
 			targetHTML = fmt.Sprintf(`<code style="background:#dcfce7;color:#166534;padding:2px 6px;border-radius:4px;font-weight:700;">&gt;= %s</code>`, escHTML(item.TargetVersion))
 		}
-		fmt.Fprintf(b, `<div style="margin-top:6px;font-size:15px;"><strong>%s</strong> <span style="color:#64748b;font-size:12px;">(%s · %s)</span> &nbsp; <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;">%s</code> &rarr; %s</div>`,
-			escHTML(item.PackageName), escHTML(string(item.Ecosystem)), escHTML(string(item.Relationship)), escHTML(item.CurrentVersion), targetHTML)
+		fmt.Fprintf(b, `<div style="margin-top:6px;font-size:15px;"><strong>%s</strong>`, escHTML(item.PackageName))
+		if item.BaselineStatus != "" {
+			bBg, bFg := "#e2e8f0", "#475569"
+			if item.BaselineStatus == "new" {
+				bBg, bFg = "#fee2e2", "#991b1b"
+			}
+			fmt.Fprintf(b, ` <span style="background:%s;color:%s;padding:1px 6px;border-radius:3px;font-size:11px;font-weight:700;">%s</span>`, bBg, bFg, escHTML(strings.ToUpper(item.BaselineStatus)))
+		}
+		fmt.Fprintf(b, ` <span style="color:#64748b;font-size:12px;">(%s · %s)</span> &nbsp; <code style="background:#f1f5f9;padding:2px 6px;border-radius:4px;">%s</code> &rarr; %s</div>`,
+			escHTML(string(item.Ecosystem)), escHTML(string(item.Relationship)), escHTML(item.CurrentVersion), targetHTML)
 		b.WriteString(`</div>`)
 
 		// Card Body
 		b.WriteString(`<div style="padding:12px 14px;">`)
 		fmt.Fprintf(b, `<div style="margin-bottom:8px;font-size:13px;"><strong>Impact:</strong> %d advisories (%s) &nbsp;|&nbsp; <strong>Affected:</strong> %d prod, %d test project(s)</div>`,
 			item.AdvisoryCount, escHTML(formatSeverityChips(item.SeverityCounts)), len(item.ProdProjects), len(item.TestProjects))
+		if len(item.DependencyPath) > 0 {
+			fmt.Fprintf(b, `<div style="margin-bottom:8px;font-size:12px;color:#475569;"><strong>Introduced By:</strong> <code style="background:#f1f5f9;padding:2px 6px;border-radius:3px;">%s</code></div>`,
+				escHTML(strings.Join(item.DependencyPath, " -> ")))
+		}
 		if item.ActionGuidance != "" {
 			fmt.Fprintf(b, `<div style="margin-bottom:8px;font-size:13px;color:#334155;"><strong>Action:</strong> %s</div>`, escHTML(item.ActionGuidance))
 		}

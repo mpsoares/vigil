@@ -3,9 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/mpsoares/vigil/internal/config"
 	"github.com/mpsoares/vigil/internal/model"
 )
 
@@ -35,19 +38,23 @@ type Options struct {
 	FailOnUnassessed    bool
 	MinCoverage         float64
 	FilterAffectsPolicy bool
+	Baseline            string
+	FailOnNewOnly       bool
+	Licenses            bool
+	FailOnLicense       []string
 
-	Severities        []model.SeverityLevel
-	MinSeverity       model.SeverityLevel
-	FixableOnly       bool
-	UnfixableOnly     bool
-	KEVOnly           bool
-	MinEPSS           float64
+	Severities          []model.SeverityLevel
+	MinSeverity         model.SeverityLevel
+	FixableOnly         bool
+	UnfixableOnly       bool
+	KEVOnly             bool
+	MinEPSS             float64
 	ProdOnly            bool
 	ExcludeOptional     bool
 	ExcludeTestProjects bool
 	QuickWinsOnly       bool
 	DirectOnly          bool
-	ExcludeAdvisories []string
+	ExcludeAdvisories   []string
 
 	GroupBy      string // finding | package | project
 	View         string // summary | compact | detailed
@@ -60,8 +67,15 @@ type Options struct {
 	ExcludePackages []PackageExclusion
 	AllowRestore    bool
 	TimeoutSeconds  int
+	ConfigPath      string
+	CacheDir        string
+	CacheTTL        time.Duration
 	NoColor         bool
 	Verbose         bool
+
+	// Loaded repository config (auto-discovered or from --config) and explicitly set CLI flags.
+	Config   *config.File
+	SetFlags map[string]bool
 
 	Subcommand      string // "" (default TUI) | "scan" | "tui"
 	RunTUI          bool
@@ -87,10 +101,14 @@ func ParseArgs(args []string) (Options, error) {
 		ShowCoverage:      "summary",
 		MaxWidth:          140,
 		TimeoutSeconds:    30,
+		CacheDir:          strings.TrimSpace(os.Getenv("VIGIL_CACHE_DIR")),
+		CacheTTL:          6 * time.Hour,
 		ExcludePaths:      []string{},
 		ExcludePackages:   []PackageExclusion{},
 		ExcludeAdvisories: []string{},
 		Severities:        []model.SeverityLevel{},
+		FailOnLicense:     []string{},
+		SetFlags:          map[string]bool{},
 	}
 
 	if len(args) == 0 {
@@ -140,6 +158,7 @@ func ParseArgs(args []string) (Options, error) {
 
 		if !endOfFlags && strings.HasPrefix(arg, "-") {
 			name, val, hasEq := splitFlag(arg)
+			opts.SetFlags[name] = true
 			nextVal := func() (string, error) {
 				if hasEq {
 					return val, nil
@@ -207,14 +226,17 @@ func ParseArgs(args []string) (Options, error) {
 				}
 				v = strings.ToLower(strings.TrimSpace(v))
 				switch v {
-				case "table", "json", "markdown", "md", "action-md", "html", "sarif", "csv":
+				case "table", "json", "markdown", "md", "action-md", "html", "sarif", "csv", "cyclonedx-json", "cyclonedx":
 					if v == "md" {
 						v = "markdown"
+					}
+					if v == "cyclonedx" {
+						v = "cyclonedx-json"
 					}
 					opts.Format = v
 					opts.ExplicitCLIMode = true
 				default:
-					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, action-md, html, sarif, csv", v)
+					return opts, fmt.Errorf("invalid --format %q; expected one of: table, json, markdown, action-md, html, sarif, csv, cyclonedx-json", v)
 				}
 			case "--output":
 				v, err := nextVal()
@@ -500,6 +522,61 @@ func ParseArgs(args []string) (Options, error) {
 				opts.NoTUI = true
 				opts.RunTUI = false
 				opts.AutoRunTUI = false
+			case "--licenses":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.Licenses = true
+			case "--fail-on-license":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				tiers, err := parseLicenseTiers(v)
+				if err != nil {
+					return opts, err
+				}
+				opts.FailOnLicense = mergeUniqueStrings(opts.FailOnLicense, tiers)
+				opts.Licenses = true
+			case "--baseline":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				if strings.TrimSpace(v) == "" {
+					return opts, errors.New("--baseline path cannot be empty")
+				}
+				opts.Baseline = strings.TrimSpace(v)
+			case "--fail-on-new-only":
+				if err := rejectVal(); err != nil {
+					return opts, err
+				}
+				opts.FailOnNewOnly = true
+			case "--config":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				if strings.TrimSpace(v) == "" {
+					return opts, errors.New("--config path cannot be empty")
+				}
+				opts.ConfigPath = strings.TrimSpace(v)
+			case "--cache-dir":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				opts.CacheDir = strings.TrimSpace(v)
+			case "--cache-ttl":
+				v, err := nextVal()
+				if err != nil {
+					return opts, err
+				}
+				d, err := time.ParseDuration(strings.TrimSpace(v))
+				if err != nil || d <= 0 {
+					return opts, fmt.Errorf("invalid --cache-ttl %q; expected positive Go duration (e.g., 6h, 30m)", v)
+				}
+				opts.CacheTTL = d
 			case "--no-color":
 				if err := rejectVal(); err != nil {
 					return opts, err
@@ -544,6 +621,9 @@ func ParseArgs(args []string) (Options, error) {
 	}
 	if explicitTUI && opts.NoTUI {
 		return opts, errors.New("--tui and --no-tui cannot be used together")
+	}
+	if opts.FailOnNewOnly && strings.TrimSpace(opts.Baseline) == "" {
+		return opts, errors.New("--fail-on-new-only requires --baseline <report.json>")
 	}
 	if opts.SplitBy != "" && opts.OutputDir == "" {
 		return opts, errors.New("--split-by requires --output-dir <dir>")
@@ -682,6 +762,27 @@ func parseSeverityList(raw string) ([]model.SeverityLevel, error) {
 	return out, nil
 }
 
+func parseLicenseTiers(raw string) ([]string, error) {
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, p := range parts {
+		v := strings.ToLower(strings.TrimSpace(p))
+		if v == "" {
+			continue
+		}
+		switch v {
+		case "permissive", "weak-copyleft", "strong-copyleft", "unknown":
+			out = append(out, v)
+		default:
+			return nil, fmt.Errorf("invalid --fail-on-license tier %q; expected comma-separated list of: permissive, weak-copyleft, strong-copyleft, unknown", v)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("--fail-on-license requires at least one tier (permissive, weak-copyleft, strong-copyleft, unknown)")
+	}
+	return out, nil
+}
+
 func parseMinSeverity(raw string) (model.SeverityLevel, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -747,6 +848,14 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 	enrichments := make([]string, len(o.Enrichments))
 	copy(enrichments, o.Enrichments)
 
+	failOnLic := make([]string, len(o.FailOnLicense))
+	copy(failOnLic, o.FailOnLicense)
+
+	cacheTTLStr := ""
+	if o.CacheDir != "" && o.CacheTTL > 0 {
+		cacheTTLStr = o.CacheTTL.String()
+	}
+
 	return model.EffectiveOptions{
 		Ecosystem:           o.Ecosystem,
 		Sources:             sources,
@@ -764,6 +873,10 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		FailOnUnassessed:    o.FailOnUnassessed,
 		MinCoverage:         o.MinCoverage,
 		FilterAffectsPolicy: o.FilterAffectsPolicy,
+		Baseline:            o.Baseline,
+		FailOnNewOnly:       o.FailOnNewOnly,
+		Licenses:            o.Licenses,
+		FailOnLicense:       failOnLic,
 		Severities:          sevs,
 		MinSeverity:         string(o.MinSeverity),
 		FixableOnly:         o.FixableOnly,
@@ -786,6 +899,9 @@ func (o Options) ToEffectiveOptions() model.EffectiveOptions {
 		ExcludeAdvisories:   exAdvs,
 		AllowRestore:        o.AllowRestore,
 		TimeoutSeconds:      o.TimeoutSeconds,
+		ConfigPath:          o.ConfigPath,
+		CacheDir:            o.CacheDir,
+		CacheTTL:            cacheTTLStr,
 		NoColor:             o.NoColor,
 		Verbose:             o.Verbose,
 	}

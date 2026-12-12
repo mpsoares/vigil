@@ -115,6 +115,10 @@ type PackageOccurrence struct {
 	Context           string            `json:"context"`
 	InventoryPath     string            `json:"inventoryPath"`
 	DependencyContext DependencyContext `json:"dependencyContext"`
+	DependencyPath    []string          `json:"dependencyPath,omitempty"`
+	Dependencies      []string          `json:"dependencies,omitempty"`
+	License           string            `json:"license,omitempty"`
+	LicenseTier       string            `json:"licenseTier,omitempty"`
 	IsDev             *bool             `json:"isDev,omitempty"`
 	IsOptional        *bool             `json:"isOptional,omitempty"`
 }
@@ -197,6 +201,10 @@ type EffectiveOptions struct {
 	FailOnUnassessed    bool     `json:"failOnUnassessed,omitempty"`
 	MinCoverage         float64  `json:"minCoverage,omitempty"`
 	FilterAffectsPolicy bool     `json:"filterAffectsPolicy,omitempty"`
+	Baseline            string   `json:"baseline,omitempty"`
+	FailOnNewOnly       bool     `json:"failOnNewOnly,omitempty"`
+	Licenses            bool     `json:"licenses,omitempty"`
+	FailOnLicense       []string `json:"failOnLicense,omitempty"`
 	Severities          []string `json:"severities,omitempty"`
 	MinSeverity         string   `json:"minSeverity,omitempty"`
 	FixableOnly         bool     `json:"fixableOnly,omitempty"`
@@ -219,6 +227,9 @@ type EffectiveOptions struct {
 	ExcludeAdvisories   []string `json:"excludeAdvisories,omitempty"`
 	AllowRestore        bool     `json:"allowRestore"`
 	TimeoutSeconds      int      `json:"timeoutSeconds"`
+	ConfigPath          string   `json:"configPath,omitempty"`
+	CacheDir            string   `json:"cacheDir,omitempty"`
+	CacheTTL            string   `json:"cacheTtl,omitempty"`
 	NoColor             bool     `json:"noColor"`
 	Verbose             bool     `json:"verbose"`
 }
@@ -229,6 +240,7 @@ type ReportMetadata struct {
 	ToolVersion        string           `json:"toolVersion"`
 	ScanTimestamp      string           `json:"scanTimestamp"`
 	TargetPath         string           `json:"targetPath"`
+	ConfigPath         string           `json:"configPath,omitempty"`
 	AdvisorySource     string           `json:"advisorySource"`
 	EnrichmentSources  []string         `json:"enrichmentSources,omitempty"`
 	EffectiveOptions   EffectiveOptions `json:"effectiveOptions"`
@@ -275,6 +287,8 @@ type FindingPackage struct {
 	Name            string    `json:"name"`
 	ResolvedVersion string    `json:"resolvedVersion"`
 	LocalAlias      string    `json:"localAlias,omitempty"`
+	License         string    `json:"license,omitempty"`
+	LicenseTier     string    `json:"licenseTier,omitempty"`
 }
 
 // FindingLocation identifies an affected project/framework/workspace location.
@@ -284,6 +298,7 @@ type FindingLocation struct {
 	InventoryPath     string            `json:"inventoryPath"`
 	LocalAlias        string            `json:"localAlias,omitempty"`
 	DependencyContext DependencyContext `json:"dependencyContext"`
+	DependencyPath    []string          `json:"dependencyPath,omitempty"`
 	IsDev             *bool             `json:"isDev,omitempty"`
 	IsOptional        *bool             `json:"isOptional,omitempty"`
 	IsTestProject     bool              `json:"isTestProject,omitempty"`
@@ -346,6 +361,7 @@ type Finding struct {
 	Package           FindingPackage           `json:"package"`
 	Locations         []FindingLocation        `json:"locations"`
 	DependencyContext FindingDependencyContext `json:"dependencyContext"`
+	DependencyPath    []string                 `json:"dependencyPath,omitempty"`
 	Advisory          FindingAdvisory          `json:"advisory"`
 	Severity          SeverityInfo             `json:"severity"`
 	ThreatIntel       *ThreatIntel             `json:"threatIntel,omitempty"`
@@ -354,18 +370,104 @@ type Finding struct {
 	UpgradeType       string                   `json:"upgradeType,omitempty"` // patch | minor | major
 	IsFixable         bool                     `json:"isFixable"`
 	TestOnly          bool                     `json:"testOnly,omitempty"`
+	BaselineStatus    string                   `json:"baselineStatus,omitempty"` // new | existing
+	NewlyKEV          bool                     `json:"newlyKev,omitempty"`
 	Limitations       []string                 `json:"limitations"`
+}
+
+// ResolvedFindingSummary summarizes a finding present in the baseline report that is no longer present.
+type ResolvedFindingSummary struct {
+	AdvisoryID      string        `json:"advisoryId"`
+	Ecosystem       Ecosystem     `json:"ecosystem"`
+	Package         string        `json:"package"`
+	ResolvedVersion string        `json:"resolvedVersion"`
+	Severity        SeverityLevel `json:"severity"`
+	Projects        []string      `json:"projects,omitempty"`
+}
+
+// BaselineSummary captures differential scan metrics against a previous vigil JSON report.
+type BaselineSummary struct {
+	BaselinePath     string                   `json:"baselinePath"`
+	NewCount         int                      `json:"new"`
+	ExistingCount    int                      `json:"existing"`
+	ResolvedCount    int                      `json:"resolved"`
+	NewlyKEVCount    int                      `json:"newlyKev,omitempty"`
+	ResolvedFindings []ResolvedFindingSummary `json:"resolvedFindings,omitempty"`
+}
+
+// SuppressedFinding records a vulnerability finding suppressed by an active vigil.yaml rule.
+type SuppressedFinding struct {
+	Finding Finding `json:"finding"`
+	RuleID  string  `json:"ruleId"`
+	Package string  `json:"package,omitempty"`
+	Reason  string  `json:"reason"`
+	Author  string  `json:"author,omitempty"`
+	Expires string  `json:"expires"`
+}
+
+// ExpiredSuppressionWarning records a suppression rule whose expiration date has passed.
+type ExpiredSuppressionWarning struct {
+	ID      string `json:"id"`
+	Package string `json:"package,omitempty"`
+	Reason  string `json:"reason"`
+	Author  string `json:"author,omitempty"`
+	Expires string `json:"expires"`
+	Message string `json:"message"`
+}
+
+// LicenseTierCounts breaks down resolved packages across the 4 license risk tiers.
+type LicenseTierCounts struct {
+	Permissive     int `json:"permissive"`
+	WeakCopyleft   int `json:"weakCopyleft"`
+	StrongCopyleft int `json:"strongCopyleft"`
+	Unknown        int `json:"unknown"`
+}
+
+// LicenseInventoryItem represents one resolved package version's license metadata.
+type LicenseInventoryItem struct {
+	Ecosystem       Ecosystem         `json:"ecosystem"`
+	Name            string            `json:"name"`
+	ResolvedVersion string            `json:"resolvedVersion"`
+	License         string            `json:"license"`
+	Tier            string            `json:"tier"` // permissive | weak-copyleft | strong-copyleft | unknown
+	Relationship    DependencyContext `json:"relationship"`
+	IsDev           *bool             `json:"isDev,omitempty"`
+	Projects        []string          `json:"projects,omitempty"`
+	Allowed         bool              `json:"allowed,omitempty"`
+	AllowReason     string            `json:"allowReason,omitempty"`
+}
+
+// LicenseViolation records a package failing the --fail-on-license policy gate.
+type LicenseViolation struct {
+	Ecosystem       Ecosystem `json:"ecosystem"`
+	Package         string    `json:"package"`
+	ResolvedVersion string    `json:"resolvedVersion"`
+	License         string    `json:"license"`
+	Tier            string    `json:"tier"`
+	Projects        []string  `json:"projects,omitempty"`
+}
+
+// LicenseSummary holds opt-in (--licenses) package license inventory and policy violations.
+type LicenseSummary struct {
+	TotalPackages    int                    `json:"totalPackages"`
+	ByTier           LicenseTierCounts      `json:"byTier"`
+	PolicyViolations []LicenseViolation     `json:"policyViolations,omitempty"`
+	Packages         []LicenseInventoryItem `json:"packages"`
 }
 
 // AssessmentReport is the canonical root output structure for both JSON and Table renderers.
 type AssessmentReport struct {
-	Metadata          ReportMetadata     `json:"metadata"`
-	AssessmentStatus  AssessmentStatus   `json:"assessmentStatus"`
-	PolicyStatus      PolicyStatus       `json:"policyStatus"`
-	Metrics           Metrics            `json:"metrics"`
-	Coverage          CoverageSummary    `json:"coverage"`
-	Findings          []Finding          `json:"findings"`
-	OperationalErrors []OperationalError `json:"operationalErrors"`
+	Metadata            ReportMetadata              `json:"metadata"`
+	AssessmentStatus    AssessmentStatus            `json:"assessmentStatus"`
+	PolicyStatus        PolicyStatus                `json:"policyStatus"`
+	Metrics             Metrics                     `json:"metrics"`
+	Coverage            CoverageSummary             `json:"coverage"`
+	Findings            []Finding                   `json:"findings"`
+	BaselineSummary     *BaselineSummary            `json:"baselineSummary,omitempty"`
+	Licenses            *LicenseSummary             `json:"licenses,omitempty"`
+	SuppressedFindings  []SuppressedFinding         `json:"suppressedFindings,omitempty"`
+	ExpiredSuppressions []ExpiredSuppressionWarning `json:"expiredSuppressions,omitempty"`
+	OperationalErrors   []OperationalError          `json:"operationalErrors"`
 }
 
 // NewUTCString formats a timestamp in deterministic RFC3339 UTC format.

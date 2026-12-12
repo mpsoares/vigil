@@ -10,9 +10,12 @@ import (
 	"time"
 
 	"github.com/mpsoares/vigil/internal/advisory"
+	"github.com/mpsoares/vigil/internal/cache"
+	"github.com/mpsoares/vigil/internal/config"
 	"github.com/mpsoares/vigil/internal/discovery"
 	"github.com/mpsoares/vigil/internal/engine"
 	"github.com/mpsoares/vigil/internal/enrich"
+	"github.com/mpsoares/vigil/internal/license"
 	"github.com/mpsoares/vigil/internal/model"
 	"github.com/mpsoares/vigil/internal/render"
 	"github.com/mpsoares/vigil/internal/restore"
@@ -26,10 +29,10 @@ const (
 
 // ScanDependencies allows injecting providers, enrichers, restore runners, and deterministic clocks in tests.
 type ScanDependencies struct {
-	ProviderFactory  func(opts Options, verboseLog func(string, ...any)) advisory.AdvisoryProvider
-	EnricherFactory  func(opts Options, verboseLog func(string, ...any)) []enrich.Enricher
-	RestoreFactory   func(opts Options, verboseLog func(string, ...any)) restore.Runner
-	Clock            func() time.Time
+	ProviderFactory func(opts Options, verboseLog func(string, ...any)) advisory.AdvisoryProvider
+	EnricherFactory func(opts Options, verboseLog func(string, ...any)) []enrich.Enricher
+	RestoreFactory  func(opts Options, verboseLog func(string, ...any)) restore.Runner
+	Clock           func() time.Time
 }
 
 // ScanOutcome holds both the rendered report and the full active (unfiltered) findings list
@@ -37,6 +40,7 @@ type ScanDependencies struct {
 type ScanOutcome struct {
 	Report            model.AssessmentReport
 	AllActiveFindings []model.Finding
+	Occurrences       []model.PackageOccurrence
 	TargetError       error
 }
 
@@ -53,11 +57,106 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	}
 	scanTS := model.NewUTCString(nowFn())
 
+	// Discover and apply repository vigil.yaml / .vigil.yaml (or explicit --config)
+	cfg, cfgPath, cfgErr := config.DiscoverAndLoad(opts.Target, opts.ConfigPath)
+	if cfgErr == nil && cfg != nil {
+		cfgErr = opts.ApplyConfig(cfg, cfgPath)
+	}
+	if cfgErr != nil {
+		report := model.AssessmentReport{
+			Metadata: model.ReportMetadata{
+				SchemaVersion:      version.SchemaVersion,
+				ToolVersion:        version.Version,
+				ScanTimestamp:      scanTS,
+				TargetPath:         opts.Target,
+				ConfigPath:         cfgPath,
+				EffectiveOptions:   opts.ToEffectiveOptions(),
+				ScopeDisclaimer:    scopeDisclaimerText,
+				AssessmentBoundary: assessmentBoundaryText,
+			},
+			AssessmentStatus: model.AssessmentFailed,
+			PolicyStatus:     model.PolicyNotEvaluated,
+			Findings:         []model.Finding{},
+			OperationalErrors: []model.OperationalError{{
+				Code:    "CONFIG_ERROR",
+				Scope:   cfgPath,
+				Message: cfgErr.Error(),
+			}},
+		}
+		return ScanOutcome{Report: report, AllActiveFindings: []model.Finding{}, TargetError: cfgErr}
+	}
+	if cfgPath != "" {
+		verboseLog("loaded repository config from %s", cfgPath)
+	}
+
+	// Validate and load baseline JSON report up front so invalid baselines exit 2 immediately.
+	var baselineReport *model.AssessmentReport
+	if strings.TrimSpace(opts.Baseline) != "" {
+		br, bErr := engine.LoadBaseline(opts.Baseline)
+		if bErr != nil {
+			report := model.AssessmentReport{
+				Metadata: model.ReportMetadata{
+					SchemaVersion:      version.SchemaVersion,
+					ToolVersion:        version.Version,
+					ScanTimestamp:      scanTS,
+					TargetPath:         opts.Target,
+					ConfigPath:         opts.ConfigPath,
+					EffectiveOptions:   opts.ToEffectiveOptions(),
+					ScopeDisclaimer:    scopeDisclaimerText,
+					AssessmentBoundary: assessmentBoundaryText,
+				},
+				AssessmentStatus: model.AssessmentFailed,
+				PolicyStatus:     model.PolicyNotEvaluated,
+				Findings:         []model.Finding{},
+				OperationalErrors: []model.OperationalError{{
+					Code:    "BASELINE_ERROR",
+					Scope:   opts.Baseline,
+					Message: bErr.Error(),
+				}},
+			}
+			return ScanOutcome{Report: report, AllActiveFindings: []model.Finding{}, TargetError: bErr}
+		}
+		baselineReport = &br
+		verboseLog("loaded baseline report from %s (%d baseline findings)", opts.Baseline, len(br.Findings))
+	} else if opts.FailOnNewOnly {
+		bErr := fmt.Errorf("--fail-on-new-only requires --baseline <report.json>")
+		report := model.AssessmentReport{
+			Metadata: model.ReportMetadata{
+				SchemaVersion:      version.SchemaVersion,
+				ToolVersion:        version.Version,
+				ScanTimestamp:      scanTS,
+				TargetPath:         opts.Target,
+				ConfigPath:         opts.ConfigPath,
+				EffectiveOptions:   opts.ToEffectiveOptions(),
+				ScopeDisclaimer:    scopeDisclaimerText,
+				AssessmentBoundary: assessmentBoundaryText,
+			},
+			AssessmentStatus: model.AssessmentFailed,
+			PolicyStatus:     model.PolicyNotEvaluated,
+			Findings:         []model.Finding{},
+			OperationalErrors: []model.OperationalError{{
+				Code:    "BASELINE_ERROR",
+				Message: bErr.Error(),
+			}},
+		}
+		return ScanOutcome{Report: report, AllActiveFindings: []model.Finding{}, TargetError: bErr}
+	}
+
+	var cacheStore *cache.Store
+	if strings.TrimSpace(opts.CacheDir) != "" {
+		cacheStore = cache.New(opts.CacheDir, opts.CacheTTL)
+		cacheStore.Clock = nowFn
+		verboseLog("local disk cache enabled (dir=%s, ttl=%s)", cacheStore.Dir, cacheStore.TTL)
+	}
+
 	var provider advisory.AdvisoryProvider
 	if deps.ProviderFactory != nil {
 		provider = deps.ProviderFactory(opts, verboseLog)
 	} else {
 		provider = buildDefaultProvider(opts, nowFn, verboseLog)
+	}
+	if cacheStore != nil && !isLocalOnlySources(opts.Sources) {
+		provider = advisory.NewCachedProvider(provider, cacheStore, verboseLog)
 	}
 
 	var restoreFn discovery.RestoreFunc
@@ -77,12 +176,13 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	verboseLog("starting scan of target %q (ecosystem=%s, allow-restore=%t)", opts.Target, opts.Ecosystem, opts.AllowRestore)
 
 	discRes, discErr := discovery.DiscoverAndParse(ctx, discovery.Options{
-		Target:       opts.Target,
-		Ecosystem:    opts.Ecosystem,
-		ExcludePaths: opts.ExcludePaths,
-		AllowRestore: opts.AllowRestore,
-		RestoreFn:    restoreFn,
-		VerboseLog:   verboseLog,
+		Target:          opts.Target,
+		Ecosystem:       opts.Ecosystem,
+		ExcludePaths:    opts.ExcludePaths,
+		AllowRestore:    opts.AllowRestore,
+		IncludeLicenses: opts.Licenses,
+		RestoreFn:       restoreFn,
+		VerboseLog:      verboseLog,
 	})
 
 	displayTarget := opts.Target
@@ -96,6 +196,7 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 			ToolVersion:        version.Version,
 			ScanTimestamp:      scanTS,
 			TargetPath:         displayTarget,
+			ConfigPath:         opts.ConfigPath,
 			AdvisorySource:     provider.Name(),
 			EffectiveOptions:   opts.ToEffectiveOptions(),
 			AssessedFiles:      discRes.AssessedFiles,
@@ -116,6 +217,20 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 			Message: discErr.Error(),
 		})
 		return ScanOutcome{Report: report, AllActiveFindings: []model.Finding{}, TargetError: discErr}
+	}
+
+	// Classify opt-in package licenses (zero network calls) when --licenses / --fail-on-license is active.
+	if opts.Licenses {
+		var tierOverrides map[string]string
+		var allowRules []config.LicenseAllowRule
+		if opts.Config != nil {
+			tierOverrides = opts.Config.Licenses.Tiers
+			allowRules = opts.Config.Licenses.Allow
+		}
+		ignoreDevLic := opts.IgnoreDevInPolicy || (opts.FilterAffectsPolicy && opts.ProdOnly)
+		annotated, licSummary := license.BuildInventory(discRes.Occurrences, opts.FailOnLicense, ignoreDevLic, tierOverrides, allowRules)
+		discRes.Occurrences = annotated
+		report.Licenses = licSummary
 	}
 
 	// Apply --exclude-package rules (excluded from OSV queries, retained in coverage summary)
@@ -166,10 +281,21 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 	report.Metadata.WithdrawnFiltered = queryRes.WithdrawnFiltered
 	report.OperationalErrors = append(report.OperationalErrors, queryRes.OperationalErrors...)
 
-	// Build findings, apply advisory exclusions, threat-intel enrichment, display filters, and sorting
+	// Build findings, apply advisory exclusions, structured expiring suppressions, threat-intel enrichment, display filters, and sorting
 	allFindings, _ := engine.BuildFindings(queryableOccs, queryRes)
 	activeFindings, excludedAdvs := engine.ExcludeAdvisories(allFindings, opts.ExcludeAdvisories)
 	report.Coverage.ExcludedAdvisories = excludedAdvs
+
+	if opts.Config != nil && len(opts.Config.Suppressions) > 0 {
+		var suppressed []model.SuppressedFinding
+		var expired []model.ExpiredSuppressionWarning
+		activeFindings, suppressed, expired = engine.ApplySuppressions(activeFindings, opts.Config.Suppressions, nowFn())
+		report.SuppressedFindings = suppressed
+		report.ExpiredSuppressions = expired
+		for _, exp := range expired {
+			verboseLog("warning: %s", exp.Message)
+		}
+	}
 
 	// Run optional threat-intelligence enrichers (CISA KEV, FIRST EPSS)
 	var enrichers []enrich.Enricher
@@ -179,6 +305,9 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		enrichers = buildDefaultEnrichers(opts, verboseLog)
 	}
 	for _, enr := range enrichers {
+		if cacheStore != nil {
+			enr = enrich.NewCachedEnricher(enr, cacheStore, verboseLog)
+		}
 		report.Metadata.EnrichmentSources = append(report.Metadata.EnrichmentSources, enr.Name())
 		enriched, enrErrs := enr.Enrich(ctx, activeFindings)
 		activeFindings = enriched
@@ -187,13 +316,20 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		}
 	}
 
+	// Classify findings against baseline report (after KEV enrichment so newly-KEV existing findings are detected).
+	if baselineReport != nil {
+		var baseSum *model.BaselineSummary
+		activeFindings, baseSum = engine.ApplyBaseline(activeFindings, *baselineReport, opts.Baseline)
+		report.BaselineSummary = baseSum
+	}
+
 	filteredFindings := engine.FilterFindings(activeFindings, engine.FilterOptions{
-		Severities:      opts.Severities,
-		MinSeverity:     opts.MinSeverity,
-		FixableOnly:     opts.FixableOnly,
-		UnfixableOnly:   opts.UnfixableOnly,
-		KEVOnly:         opts.KEVOnly,
-		MinEPSS:         opts.MinEPSS,
+		Severities:          opts.Severities,
+		MinSeverity:         opts.MinSeverity,
+		FixableOnly:         opts.FixableOnly,
+		UnfixableOnly:       opts.UnfixableOnly,
+		KEVOnly:             opts.KEVOnly,
+		MinEPSS:             opts.MinEPSS,
 		ProdOnly:            opts.ProdOnly,
 		ExcludeOptional:     opts.ExcludeOptional,
 		ExcludeTestProjects: opts.ExcludeTestProjects,
@@ -228,11 +364,16 @@ func ExecuteScan(ctx context.Context, opts Options, deps ScanDependencies, verbo
 		IgnoreDevInPolicy: opts.IgnoreDevInPolicy,
 		FailOnUnassessed:  opts.FailOnUnassessed,
 		MinCoverage:       opts.MinCoverage,
+		FailOnNewOnly:     opts.FailOnNewOnly,
 	})
+	if report.Licenses != nil && len(report.Licenses.PolicyViolations) > 0 && report.AssessmentStatus != model.AssessmentFailed {
+		report.PolicyStatus = model.PolicyFail
+	}
 
 	return ScanOutcome{
 		Report:            report,
 		AllActiveFindings: activeFindings,
+		Occurrences:       discRes.Occurrences,
 	}
 }
 
@@ -249,11 +390,12 @@ func NewDefaultScanHandler(deps ScanDependencies) ScanHandler {
 		if outcome.TargetError != nil {
 			fmt.Fprintf(stderr, "error: %s\n", outcome.TargetError.Error())
 		}
-		return emitAndExit(outcome.Report, opts, stdout, stderr)
+		return emitAndExit(outcome, opts, stdout, stderr)
 	}
 }
 
-func emitAndExit(report model.AssessmentReport, opts Options, stdout, stderr io.Writer) int {
+func emitAndExit(outcome ScanOutcome, opts Options, stdout, stderr io.Writer) int {
+	report := outcome.Report
 	var formatted []byte
 	var err error
 
@@ -291,6 +433,8 @@ func emitAndExit(report model.AssessmentReport, opts Options, stdout, stderr io.
 		formatted, err = render.FormatSARIF(report)
 	case "csv":
 		formatted, err = render.FormatCSV(report)
+	case "cyclonedx-json":
+		formatted, err = render.FormatCycloneDX(report, outcome.Occurrences)
 	default:
 		formatted = render.FormatTableWithOptions(report, renderOpts)
 	}
@@ -359,6 +503,18 @@ func buildDefaultEnrichers(opts Options, verboseLog func(string, ...any)) []enri
 		}
 	}
 	return out
+}
+
+func isLocalOnlySources(sources []string) bool {
+	if len(sources) == 0 {
+		return false
+	}
+	for _, s := range sources {
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "local:") {
+			return false
+		}
+	}
+	return true
 }
 
 func isTerminalWriter(w io.Writer) bool {

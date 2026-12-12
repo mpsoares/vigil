@@ -20,12 +20,12 @@ type PackageExclusionRule struct {
 
 // FilterOptions defines user-requested finding display/triage filters.
 type FilterOptions struct {
-	Severities      []model.SeverityLevel // explicit allow-list (empty = all)
-	MinSeverity     model.SeverityLevel   // minimum severity tier (empty = no minimum)
-	FixableOnly     bool
-	UnfixableOnly   bool
-	KEVOnly         bool
-	MinEPSS         float64
+	Severities          []model.SeverityLevel // explicit allow-list (empty = all)
+	MinSeverity         model.SeverityLevel   // minimum severity tier (empty = no minimum)
+	FixableOnly         bool
+	UnfixableOnly       bool
+	KEVOnly             bool
+	MinEPSS             float64
 	ProdOnly            bool
 	ExcludeOptional     bool
 	ExcludeTestProjects bool
@@ -434,7 +434,7 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 	findings := make([]model.Finding, 0, len(findingClusters))
 	for fk, cl := range findingClusters {
 		occs := occsByCoord[fk.coord]
-		locations, pkgAlias, depCtx := buildLocationsAndContext(occs)
+		locations, pkgAlias, depCtx, depPath := buildLocationsAndContext(occs)
 		remediation, recommendedFix, isFixable := extractRemediationCandidates(cl.Records, fk.coord.Ecosystem, fk.coord.Name, fk.coord.ResolvedVersion)
 		upgradeType := semver.ClassifyUpgrade(fk.coord.ResolvedVersion, recommendedFix)
 		testOnly := len(locations) > 0
@@ -446,15 +446,26 @@ func BuildFindings(occurrences []model.PackageOccurrence, queryRes advisory.Quer
 		}
 		limitations := buildLimitations(cl, isFixable)
 
+		var pkgLic, pkgLicTier string
+		for _, o := range occs {
+			if pkgLic == "" && o.License != "" {
+				pkgLic = o.License
+				pkgLicTier = o.LicenseTier
+			}
+		}
+
 		findings = append(findings, model.Finding{
 			Package: model.FindingPackage{
 				Ecosystem:       fk.coord.Ecosystem,
 				Name:            fk.coord.Name,
 				ResolvedVersion: fk.coord.ResolvedVersion,
 				LocalAlias:      pkgAlias,
+				License:         pkgLic,
+				LicenseTier:     pkgLicTier,
 			},
 			Locations:         locations,
 			DependencyContext: depCtx,
+			DependencyPath:    depPath,
 			Advisory:          cl.Advisory,
 			Severity:          cl.Severity,
 			Remediation:       remediation,
@@ -628,7 +639,7 @@ func mergeRecords(memberIDs []string, recs []advisory.Record) *mergedCluster {
 	}
 }
 
-func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLocation, string, model.FindingDependencyContext) {
+func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLocation, string, model.FindingDependencyContext, []string) {
 	type locKey struct {
 		project   string
 		ctx       string
@@ -646,6 +657,10 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 		}
 		existing, ok := seen[k]
 		if !ok {
+			var dp []string
+			if len(o.DependencyPath) > 0 {
+				dp = append([]string(nil), o.DependencyPath...)
+			}
 			seen[k] = model.FindingLocation{
 				ProjectPath:       o.ProjectPath,
 				Context:           o.Context,
@@ -655,13 +670,20 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 				IsDev:             o.IsDev,
 				IsOptional:        o.IsOptional,
 				IsTestProject:     IsTestProject(o.ProjectPath),
+				DependencyPath:    dp,
 			}
 			continue
 		}
 		if o.DependencyContext == model.DepDirect {
 			existing.DependencyContext = model.DepDirect
+			existing.DependencyPath = nil
 		} else if existing.DependencyContext == model.DepUnknown && o.DependencyContext == model.DepTransitive {
 			existing.DependencyContext = model.DepTransitive
+		}
+		if existing.DependencyContext == model.DepTransitive && len(o.DependencyPath) > 0 {
+			if len(existing.DependencyPath) == 0 || isShorterPath(o.DependencyPath, existing.DependencyPath) {
+				existing.DependencyPath = append([]string(nil), o.DependencyPath...)
+			}
 		}
 		if existing.IsDev != nil && o.IsDev != nil && !*o.IsDev {
 			existing.IsDev = model.BoolPtr(false)
@@ -696,6 +718,7 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 	hasOptInfo := false
 	allOpt := true
 	pkgAlias := ""
+	var bestPath []string
 
 	for _, loc := range locations {
 		if loc.LocalAlias != "" && pkgAlias == "" {
@@ -705,6 +728,11 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 			rel = model.DepDirect
 		} else if rel == model.DepUnknown && loc.DependencyContext == model.DepTransitive {
 			rel = model.DepTransitive
+		}
+		if len(loc.DependencyPath) > 0 {
+			if len(bestPath) == 0 || isShorterPath(loc.DependencyPath, bestPath) {
+				bestPath = append([]string(nil), loc.DependencyPath...)
+			}
 		}
 		if loc.IsDev != nil {
 			hasDevInfo = true
@@ -730,7 +758,19 @@ func buildLocationsAndContext(occs []model.PackageOccurrence) ([]model.FindingLo
 		depCtx.IsOptional = model.BoolPtr(allOpt)
 	}
 
-	return locations, pkgAlias, depCtx
+	return locations, pkgAlias, depCtx, bestPath
+}
+
+func isShorterPath(a, b []string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
 }
 
 func extractRemediationCandidates(recs []advisory.Record, eco model.Ecosystem, pkgName, installedVersion string) ([]model.RemediationCandidate, string, bool) {

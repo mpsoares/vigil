@@ -38,6 +38,8 @@ type PackageGroup struct {
 	Name            string
 	ResolvedVersion string
 	LocalAlias      string
+	License         string
+	LicenseTier     string
 	Relationship    model.DependencyContext
 	IsDev           *bool
 	IsOptional      *bool
@@ -49,6 +51,8 @@ type PackageGroup struct {
 	HasKEV          bool
 	MaxEPSS         *float64
 	TargetFix       string
+	DependencyPath  []string
+	BaselineStatus  string // "" | "new" | "existing"
 	AdvisoryIDs     []string
 	Projects        []string
 	Findings        []model.Finding
@@ -56,13 +60,13 @@ type PackageGroup struct {
 
 // ProjectGroup aggregates findings affecting a single project path.
 type ProjectGroup struct {
-	ProjectPath   string
-	Counts        model.SeverityCounts
-	FindingCount  int
-	PackageCount  int
-	MaxSeverity   model.SeverityLevel
-	MaxRawScore   *float64
-	Findings      []model.Finding
+	ProjectPath  string
+	Counts       model.SeverityCounts
+	FindingCount int
+	PackageCount int
+	MaxSeverity  model.SeverityLevel
+	MaxRawScore  *float64
+	Findings     []model.Finding
 }
 
 // GroupFindingsByPackage collapses findings by (ecosystem, package, resolvedVersion) and computes
@@ -85,6 +89,8 @@ func GroupFindingsByPackage(findings []model.Finding, sortMode string) []Package
 				Name:            f.Package.Name,
 				ResolvedVersion: f.Package.ResolvedVersion,
 				LocalAlias:      f.Package.LocalAlias,
+				License:         f.Package.License,
+				LicenseTier:     f.Package.LicenseTier,
 				Relationship:    f.DependencyContext.Relationship,
 				IsDev:           f.DependencyContext.IsDev,
 				IsOptional:      f.DependencyContext.IsOptional,
@@ -101,6 +107,10 @@ func GroupFindingsByPackage(findings []model.Finding, sortMode string) []Package
 
 		if f.Package.LocalAlias != "" && g.LocalAlias == "" {
 			g.LocalAlias = f.Package.LocalAlias
+		}
+		if f.Package.License != "" && g.License == "" {
+			g.License = f.Package.License
+			g.LicenseTier = f.Package.LicenseTier
 		}
 		if f.DependencyContext.Relationship == model.DepDirect {
 			g.Relationship = model.DepDirect
@@ -154,6 +164,16 @@ func GroupFindingsByPackage(findings []model.Finding, sortMode string) []Package
 
 		for _, loc := range f.Locations {
 			projSets[k][loc.ProjectPath] = true
+		}
+		if len(f.DependencyPath) > 0 {
+			if len(g.DependencyPath) == 0 || len(f.DependencyPath) < len(g.DependencyPath) {
+				g.DependencyPath = append([]string(nil), f.DependencyPath...)
+			}
+		}
+		if f.BaselineStatus == "new" {
+			g.BaselineStatus = "new"
+		} else if f.BaselineStatus == "existing" && g.BaselineStatus == "" {
+			g.BaselineStatus = "existing"
 		}
 	}
 

@@ -145,17 +145,17 @@ type osvQueryResponse struct {
 }
 
 type osvVulnFull struct {
-	ID               string                 `json:"id"`
-	Aliases          []string               `json:"aliases"`
-	Summary          string                 `json:"summary"`
-	Details          string                 `json:"details"`
-	Published        string                 `json:"published"`
-	Modified         string                 `json:"modified"`
-	Withdrawn        *string                `json:"withdrawn"`
-	References       []osvReference         `json:"references"`
-	Severity         []osvSeverity          `json:"severity"`
-	DatabaseSpecific map[string]any         `json:"database_specific"`
-	Affected         []osvAffected          `json:"affected"`
+	ID               string         `json:"id"`
+	Aliases          []string       `json:"aliases"`
+	Summary          string         `json:"summary"`
+	Details          string         `json:"details"`
+	Published        string         `json:"published"`
+	Modified         string         `json:"modified"`
+	Withdrawn        *string        `json:"withdrawn"`
+	References       []osvReference `json:"references"`
+	Severity         []osvSeverity  `json:"severity"`
+	DatabaseSpecific map[string]any `json:"database_specific"`
+	Affected         []osvAffected  `json:"affected"`
 }
 
 type osvReference struct {
@@ -298,11 +298,11 @@ func (p *OSVProvider) QueryAdvisories(ctx context.Context, coords []model.Packag
 	}
 
 	var (
-		mu             sync.Mutex
-		wg             sync.WaitGroup
-		sem            = make(chan struct{}, p.concurrency())
-		withdrawnSet   = make(map[string]bool)
-		hydratedCount  int
+		mu            sync.Mutex
+		wg            sync.WaitGroup
+		sem           = make(chan struct{}, p.concurrency())
+		withdrawnSet  = make(map[string]bool)
+		hydratedCount int
 	)
 
 	for _, id := range ids {

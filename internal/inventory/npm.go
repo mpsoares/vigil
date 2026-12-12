@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -17,11 +18,11 @@ var ErrUnsupportedNPMLockfile = errors.New("unsupported npm lockfile version")
 
 // NPMParseResult holds parsed npm dependencies, unresolved entries, and covered workspace paths.
 type NPMParseResult struct {
-	InventoryFile     model.InventoryFile
-	Occurrences       []model.PackageOccurrence
-	Unresolved        []model.UnresolvedItem
-	WorkspaceDirs     []string
-	LockfileVersion   int
+	InventoryFile   model.InventoryFile
+	Occurrences     []model.PackageOccurrence
+	Unresolved      []model.UnresolvedItem
+	WorkspaceDirs   []string
+	LockfileVersion int
 }
 
 type npmPackageJSON struct {
@@ -32,15 +33,16 @@ type npmPackageJSON struct {
 }
 
 type npmLockfile struct {
-	Name            string                       `json:"name"`
-	LockfileVersion int                          `json:"lockfileVersion"`
-	Packages        map[string]npmLockPkgEntry   `json:"packages"`
+	Name            string                     `json:"name"`
+	LockfileVersion int                        `json:"lockfileVersion"`
+	Packages        map[string]npmLockPkgEntry `json:"packages"`
 }
 
 type npmLockPkgEntry struct {
 	Name                 string            `json:"name"`
 	Version              string            `json:"version"`
 	Resolved             string            `json:"resolved"`
+	License              json.RawMessage   `json:"license"`
 	Link                 bool              `json:"link"`
 	Dev                  bool              `json:"dev"`
 	Optional             bool              `json:"optional"`
@@ -48,6 +50,7 @@ type npmLockPkgEntry struct {
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
 }
 
 type directDepInfo struct {
@@ -59,6 +62,12 @@ type directDepInfo struct {
 
 // ParseNPMLockfile parses an npm package-lock.json (v2/v3) or npm-shrinkwrap.json paired with package.json.
 func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDisplayPath, kind string) (NPMParseResult, error) {
+	return ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inventoryDisplayPath, kind, false)
+}
+
+// ParseNPMLockfileWithOptions parses an npm lockfile and optionally extracts SPDX license strings
+// directly from lockfile entries (zero network calls).
+func ParseNPMLockfileWithOptions(lockPath, pkgJSONPath, projectDisplayPath, inventoryDisplayPath, kind string, extractLicenses bool) (NPMParseResult, error) {
 	raw, hash, err := ReadFileWithHash(lockPath)
 	if err != nil {
 		return NPMParseResult{}, fmt.Errorf("read %s: %w", lockPath, err)
@@ -176,6 +185,96 @@ func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDispla
 	}
 	sort.Strings(wsContexts)
 
+	// Build shortest-path dependency chains via cycle-safe BFS from root and workspaces.
+	rootLabel := path.Base(strings.ReplaceAll(projectDisplayPath, "\\", "/"))
+	if rootLabel == "" || rootLabel == "." || rootLabel == "/" {
+		rootLabel = projectDisplayPath
+	}
+	npmNodeLabel := func(k string) string {
+		if k == "" {
+			return rootLabel
+		}
+		if !strings.Contains(k, "node_modules/") {
+			return strings.TrimSuffix(strings.ReplaceAll(k, "\\", "/"), "/")
+		}
+		e := lock.Packages[k]
+		_, instName, _ := parseNPMPackageKey(k)
+		cName := instName
+		if strings.TrimSpace(e.Name) != "" {
+			cName = strings.TrimSpace(e.Name)
+		}
+		ver := strings.TrimSpace(e.Version)
+		if ver != "" {
+			return cName + "@" + ver
+		}
+		return cName
+	}
+
+	collectChildDepNames := func(k string) []string {
+		depSet := make(map[string]bool)
+		if e, ok := lock.Packages[k]; ok {
+			for d := range e.Dependencies {
+				depSet[d] = true
+			}
+			for d := range e.DevDependencies {
+				depSet[d] = true
+			}
+			for d := range e.OptionalDependencies {
+				depSet[d] = true
+			}
+			for d := range e.PeerDependencies {
+				depSet[d] = true
+			}
+		}
+		ctxKey := "."
+		if k != "" && !strings.Contains(k, "node_modules/") {
+			ctxKey = strings.TrimSuffix(strings.ReplaceAll(k, "\\", "/"), "/")
+		}
+		if k == "" || !strings.Contains(k, "node_modules/") {
+			for d := range directByCtx[ctxKey] {
+				depSet[d] = true
+			}
+		}
+		names := make([]string, 0, len(depSet))
+		for d := range depSet {
+			if strings.TrimSpace(d) != "" {
+				names = append(names, d)
+			}
+		}
+		sort.Strings(names)
+		return names
+	}
+
+	pathsByKey := make(map[string][]string, len(lock.Packages))
+	queue := make([]string, 0, len(lock.Packages))
+	// Seed root "" and sorted workspaces at depth 0.
+	pathsByKey[""] = []string{rootLabel}
+	queue = append(queue, "")
+	for _, ws := range wsContexts {
+		if _, seen := pathsByKey[ws]; !seen {
+			pathsByKey[ws] = []string{ws}
+			queue = append(queue, ws)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		curKey := queue[head]
+		curPath := pathsByKey[curKey]
+		for _, depName := range collectChildDepNames(curKey) {
+			childKey := resolveNPMChildKey(curKey, depName, lock.Packages)
+			if childKey == "" {
+				continue
+			}
+			if _, seen := pathsByKey[childKey]; seen {
+				continue
+			}
+			nextPath := make([]string, len(curPath)+1)
+			copy(nextPath, curPath)
+			nextPath[len(curPath)] = npmNodeLabel(childKey)
+			pathsByKey[childKey] = nextPath
+			queue = append(queue, childKey)
+		}
+	}
+
 	// Process every installed package entry under node_modules/
 	for _, k := range keys {
 		if k == "" {
@@ -201,6 +300,35 @@ func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDispla
 		if strings.TrimSpace(entry.Name) != "" && entry.Name != installedName {
 			canonicalName = strings.TrimSpace(entry.Name)
 			localAlias = installedName
+		}
+
+		// Collect resolved direct child dependencies (external packages only) for SBOM / graph use.
+		childDepsSet := make(map[string]bool)
+		for _, depName := range collectChildDepNames(k) {
+			childKey := resolveNPMChildKey(k, depName, lock.Packages)
+			if childKey == "" || !strings.Contains(childKey, "node_modules/") {
+				continue
+			}
+			ce, ok := lock.Packages[childKey]
+			if !ok || ce.Link || strings.TrimSpace(ce.Version) == "" {
+				continue
+			}
+			_, cInst, _ := parseNPMPackageKey(childKey)
+			cName := cInst
+			if strings.TrimSpace(ce.Name) != "" {
+				cName = strings.TrimSpace(ce.Name)
+			}
+			if cName != "" {
+				childDepsSet[cName+"@"+strings.TrimSpace(ce.Version)] = true
+			}
+		}
+		var resolvedDeps []string
+		if len(childDepsSet) > 0 {
+			resolvedDeps = make([]string, 0, len(childDepsSet))
+			for cd := range childDepsSet {
+				resolvedDeps = append(resolvedDeps, cd)
+			}
+			sort.Strings(resolvedDeps)
 		}
 
 		// Determine direct contexts and check for ambiguous direct specs
@@ -258,6 +386,11 @@ func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDispla
 			}
 		}
 
+		var pkgLicense string
+		if extractLicenses {
+			pkgLicense = extractNPMLicense(entry.License)
+		}
+
 		if len(matchedDirectContexts) > 0 {
 			for _, ctx := range matchedDirectContexts {
 				// Per-context dev/optional refinement if declared differently per workspace
@@ -287,9 +420,15 @@ func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDispla
 					DependencyContext: model.DepDirect,
 					IsDev:             model.BoolPtr(ctxDev),
 					IsOptional:        model.BoolPtr(ctxOpt),
+					Dependencies:      resolvedDeps,
+					License:           pkgLicense,
 				})
 			}
 		} else {
+			var depPath []string
+			if p, ok := pathsByKey[k]; ok && len(p) > 0 {
+				depPath = append([]string(nil), p...)
+			}
 			res.Occurrences = append(res.Occurrences, model.PackageOccurrence{
 				Ecosystem:         model.EcosystemNPM,
 				Name:              canonicalName,
@@ -301,6 +440,9 @@ func ParseNPMLockfile(lockPath, pkgJSONPath, projectDisplayPath, inventoryDispla
 				DependencyContext: model.DepTransitive,
 				IsDev:             model.BoolPtr(isDev),
 				IsOptional:        model.BoolPtr(isOptional),
+				DependencyPath:    depPath,
+				Dependencies:      resolvedDeps,
+				License:           pkgLicense,
 			})
 		}
 	}
@@ -326,6 +468,45 @@ func parseNPMPackageKey(key string) (wsCtx, installedName string, isNested bool)
 	isNested = lastIdx != firstIdx
 	installedName = strings.Trim(key[lastIdx+len(marker):], "/")
 	return wsCtx, installedName, isNested
+}
+
+// resolveNPMChildKey resolves depName from parentKey by walking up node_modules directories,
+// following workspace link: true symlinks safely up to 4 hops.
+func resolveNPMChildKey(parentKey, depName string, pkgs map[string]npmLockPkgEntry) string {
+	cur := strings.TrimSuffix(strings.ReplaceAll(parentKey, "\\", "/"), "/")
+	for {
+		var candidate string
+		if cur == "" {
+			candidate = "node_modules/" + depName
+		} else {
+			candidate = cur + "/node_modules/" + depName
+		}
+		if entry, ok := pkgs[candidate]; ok {
+			resolvedKey := candidate
+			for hops := 0; hops < 4 && entry.Link && strings.TrimSpace(entry.Resolved) != ""; hops++ {
+				target := strings.TrimSuffix(strings.ReplaceAll(strings.TrimSpace(entry.Resolved), "\\", "/"), "/")
+				if next, exists := pkgs[target]; exists {
+					resolvedKey = target
+					entry = next
+				} else {
+					break
+				}
+			}
+			return resolvedKey
+		}
+		if cur == "" {
+			return ""
+		}
+		if idx := strings.LastIndex(cur, "/node_modules/"); idx >= 0 {
+			cur = cur[:idx]
+		} else if strings.HasPrefix(cur, "node_modules/") {
+			cur = ""
+		} else if slash := strings.LastIndexByte(cur, '/'); slash >= 0 {
+			cur = cur[:slash]
+		} else {
+			cur = ""
+		}
+	}
 }
 
 func detectAmbiguousNPMOrigin(entry npmLockPkgEntry, manifestSpec string) (reason, rawSpec string) {

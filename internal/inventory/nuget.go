@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -15,17 +16,17 @@ import (
 
 // NuGetProjectInfo captures metadata discovered from a .csproj and ancestor MSBuild props files.
 type NuGetProjectInfo struct {
-	ProjectPath                   string
-	ProjectDir                    string
-	ProjectName                   string
-	IsSDKStyle                    bool
-	HasPackageReferences          bool
+	ProjectPath                    string
+	ProjectDir                     string
+	ProjectName                    string
+	IsSDKStyle                     bool
+	HasPackageReferences           bool
 	ManagePackageVersionsCentrally bool
-	BaseIntermediateOutputPath    string
-	PropsBaseDir                  string
-	DirectoryBuildPropsPath       string
-	DirectoryPackagesPropsPath    string
-	TargetFrameworks              []string
+	BaseIntermediateOutputPath     string
+	PropsBaseDir                   string
+	DirectoryBuildPropsPath        string
+	DirectoryPackagesPropsPath     string
+	TargetFrameworks               []string
 }
 
 // NuGetParseResult holds parsed NuGet dependencies and unresolved entries from an inventory file.
@@ -258,16 +259,19 @@ type projectAssetsFile struct {
 	Version                     int                                   `json:"version"`
 	Targets                     map[string]map[string]assetTargetItem `json:"targets"`
 	Libraries                   map[string]assetLibraryItem           `json:"libraries"`
+	PackageFolders              map[string]any                        `json:"packageFolders"`
 	ProjectFileDependencyGroups map[string][]string                   `json:"projectFileDependencyGroups"`
 	Project                     assetProjectSection                   `json:"project"`
 }
 
 type assetTargetItem struct {
-	Type string `json:"type"`
+	Type         string            `json:"type"`
+	Dependencies map[string]string `json:"dependencies"`
 }
 
 type assetLibraryItem struct {
 	Type string `json:"type"`
+	Path string `json:"path"`
 }
 
 type assetProjectSection struct {
@@ -279,8 +283,14 @@ type assetFramework struct {
 	Dependencies map[string]json.RawMessage `json:"dependencies"`
 }
 
-// ParseProjectAssets parses a NuGet project.assets.json file.
+// ParseProjectAssets parses a NuGet project.assets.json file without reading local .nuspec licenses.
 func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath string) (NuGetParseResult, error) {
+	return ParseProjectAssetsWithOptions(assetsPath, projectDisplayPath, inventoryDisplayPath, false)
+}
+
+// ParseProjectAssetsWithOptions parses a NuGet project.assets.json file and optionally extracts
+// zero-network SPDX license metadata from local cached .nuspec files via packageFolders.
+func ParseProjectAssetsWithOptions(assetsPath, projectDisplayPath, inventoryDisplayPath string, extractLicenses bool) (NuGetParseResult, error) {
 	raw, hash, err := ReadFileWithHash(assetsPath)
 	if err != nil {
 		return NuGetParseResult{}, fmt.Errorf("read %s: %w", assetsPath, err)
@@ -350,6 +360,22 @@ func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath str
 	}
 	sort.Strings(targetKeys)
 
+	pkgFolders := make([]string, 0, len(parsed.PackageFolders))
+	if extractLicenses {
+		for folder := range parsed.PackageFolders {
+			if f := strings.TrimSpace(folder); f != "" {
+				pkgFolders = append(pkgFolders, f)
+			}
+		}
+		sort.Strings(pkgFolders)
+	}
+	nuspecCache := make(map[string]string)
+
+	rootLabel := path.Base(strings.ReplaceAll(projectDisplayPath, "\\", "/"))
+	if rootLabel == "" || rootLabel == "." || rootLabel == "/" {
+		rootLabel = projectDisplayPath
+	}
+
 	for _, targetKey := range targetKeys {
 		targetPkgs := parsed.Targets[targetKey]
 		displayContext := normalizeTargetContext(targetKey, tfmAliases)
@@ -364,6 +390,99 @@ func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath str
 			pkgKeys = append(pkgKeys, pk)
 		}
 		sort.Strings(pkgKeys)
+
+		// Build per-TFM dependency graph (including internal project edges) for shortest-path BFS.
+		type nugetGraphNode struct {
+			lowerName   string
+			name        string
+			resolvedVer string
+			isProject   bool
+			deps        []string // sorted lower-case dependency IDs
+		}
+		nodesByLower := make(map[string]nugetGraphNode, len(pkgKeys))
+		inDegree := make(map[string]int, len(pkgKeys))
+		for _, pk := range pkgKeys {
+			item := targetPkgs[pk]
+			itemType := strings.ToLower(strings.TrimSpace(item.Type))
+			if itemType == "" {
+				if lib, ok := parsed.Libraries[pk]; ok {
+					itemType = strings.ToLower(strings.TrimSpace(lib.Type))
+				}
+			}
+			if itemType != "" && itemType != "package" && itemType != "project" {
+				continue
+			}
+			slashIdx := strings.IndexByte(pk, '/')
+			if slashIdx <= 0 || slashIdx == len(pk)-1 {
+				continue
+			}
+			pName := pk[:slashIdx]
+			rVer := NormalizeNuGetVersion(pk[slashIdx+1:])
+			lName := strings.ToLower(pName)
+			depIDs := make([]string, 0, len(item.Dependencies))
+			for depName := range item.Dependencies {
+				depLower := strings.ToLower(strings.TrimSpace(depName))
+				if depLower != "" {
+					depIDs = append(depIDs, depLower)
+					inDegree[depLower]++
+				}
+			}
+			sort.Strings(depIDs)
+			nodesByLower[lName] = nugetGraphNode{
+				lowerName:   lName,
+				name:        pName,
+				resolvedVer: rVer,
+				isProject:   itemType == "project",
+				deps:        depIDs,
+			}
+		}
+
+		// Compute shortest paths via deterministic cycle-safe BFS from direct dependencies.
+		nodeLabel := func(n nugetGraphNode) string {
+			if n.isProject || n.resolvedVer == "" {
+				return n.name
+			}
+			return n.name + "@" + n.resolvedVer
+		}
+		seedNames := make([]string, 0)
+		for lName, n := range nodesByLower {
+			if isDirectInMaps(directByTFM, lName, targetKey, baseTFM, baseAlias, displayContext) {
+				seedNames = append(seedNames, lName)
+			} else if n.isProject && inDegree[lName] == 0 {
+				seedNames = append(seedNames, lName)
+			}
+		}
+		sort.Strings(seedNames)
+
+		pathsByLower := make(map[string][]string, len(nodesByLower))
+		queue := make([]string, 0, len(nodesByLower))
+		for _, s := range seedNames {
+			if _, seen := pathsByLower[s]; seen {
+				continue
+			}
+			n := nodesByLower[s]
+			pathsByLower[s] = []string{rootLabel, nodeLabel(n)}
+			queue = append(queue, s)
+		}
+		for head := 0; head < len(queue); head++ {
+			cur := queue[head]
+			curNode := nodesByLower[cur]
+			curPath := pathsByLower[cur]
+			for _, depLower := range curNode.deps {
+				child, exists := nodesByLower[depLower]
+				if !exists {
+					continue
+				}
+				if _, seen := pathsByLower[depLower]; seen {
+					continue
+				}
+				nextPath := make([]string, len(curPath)+1)
+				copy(nextPath, curPath)
+				nextPath[len(curPath)] = nodeLabel(child)
+				pathsByLower[depLower] = nextPath
+				queue = append(queue, depLower)
+			}
+		}
 
 		for _, pk := range pkgKeys {
 			item := targetPkgs[pk]
@@ -414,6 +533,36 @@ func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath str
 				depCtx = model.DepDirect
 			}
 
+			var depPath []string
+			if depCtx == model.DepTransitive {
+				if p, ok := pathsByLower[lowerName]; ok && len(p) > 0 {
+					depPath = append([]string(nil), p...)
+				}
+			}
+
+			var resolvedDeps []string
+			if node, ok := nodesByLower[lowerName]; ok && len(node.deps) > 0 {
+				for _, dLower := range node.deps {
+					if child, ok := nodesByLower[dLower]; ok && !child.isProject && child.resolvedVer != "" {
+						resolvedDeps = append(resolvedDeps, child.name+"@"+child.resolvedVer)
+					}
+				}
+			}
+
+			var pkgLicense string
+			if extractLicenses {
+				if cached, ok := nuspecCache[pk]; ok {
+					pkgLicense = cached
+				} else {
+					libPath := ""
+					if lib, ok := parsed.Libraries[pk]; ok {
+						libPath = lib.Path
+					}
+					pkgLicense = readNuGetNuspecLicense(pkgFolders, libPath, pkgName, resolvedVer)
+					nuspecCache[pk] = pkgLicense
+				}
+			}
+
 			res.Occurrences = append(res.Occurrences, model.PackageOccurrence{
 				Ecosystem:         model.EcosystemNuGet,
 				Name:              pkgName,
@@ -422,6 +571,9 @@ func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath str
 				Context:           displayContext,
 				InventoryPath:     inventoryDisplayPath,
 				DependencyContext: depCtx,
+				DependencyPath:    depPath,
+				Dependencies:      resolvedDeps,
+				License:           pkgLicense,
 			})
 		}
 	}
@@ -430,14 +582,15 @@ func ParseProjectAssets(assetsPath, projectDisplayPath, inventoryDisplayPath str
 }
 
 type packagesLockFile struct {
-	Version      int                                      `json:"version"`
-	Dependencies map[string]map[string]packagesLockEntry  `json:"dependencies"`
+	Version      int                                     `json:"version"`
+	Dependencies map[string]map[string]packagesLockEntry `json:"dependencies"`
 }
 
 type packagesLockEntry struct {
-	Type      string `json:"type"`
-	Requested string `json:"requested"`
-	Resolved  string `json:"resolved"`
+	Type         string            `json:"type"`
+	Requested    string            `json:"requested"`
+	Resolved     string            `json:"resolved"`
+	Dependencies map[string]string `json:"dependencies"`
 }
 
 // ParsePackagesLock parses a NuGet packages.lock.json file.
@@ -472,6 +625,11 @@ func ParsePackagesLock(lockPath, projectDisplayPath, inventoryDisplayPath string
 	}
 	sort.Strings(tfms)
 
+	rootLabel := path.Base(strings.ReplaceAll(projectDisplayPath, "\\", "/"))
+	if rootLabel == "" || rootLabel == "." || rootLabel == "/" {
+		rootLabel = projectDisplayPath
+	}
+
 	for _, tfm := range tfms {
 		pkgs := parsed.Dependencies[tfm]
 		names := make([]string, 0, len(pkgs))
@@ -479,6 +637,84 @@ func ParsePackagesLock(lockPath, projectDisplayPath, inventoryDisplayPath string
 			names = append(names, n)
 		}
 		sort.Strings(names)
+
+		// Build per-TFM dependency graph for shortest-path BFS.
+		type lockNode struct {
+			lowerName   string
+			name        string
+			resolvedVer string
+			isProject   bool
+			isDirect    bool
+			deps        []string
+		}
+		nodesByLower := make(map[string]lockNode, len(names))
+		inDegree := make(map[string]int, len(names))
+		for _, name := range names {
+			entry := pkgs[name]
+			lName := strings.ToLower(name)
+			typ := strings.ToLower(strings.TrimSpace(entry.Type))
+			depIDs := make([]string, 0, len(entry.Dependencies))
+			for depName := range entry.Dependencies {
+				dl := strings.ToLower(strings.TrimSpace(depName))
+				if dl != "" {
+					depIDs = append(depIDs, dl)
+					inDegree[dl]++
+				}
+			}
+			sort.Strings(depIDs)
+			nodesByLower[lName] = lockNode{
+				lowerName:   lName,
+				name:        name,
+				resolvedVer: NormalizeNuGetVersion(entry.Resolved),
+				isProject:   typ == "project",
+				isDirect:    typ == "direct",
+				deps:        depIDs,
+			}
+		}
+
+		nodeLabel := func(n lockNode) string {
+			if n.isProject || n.resolvedVer == "" {
+				return n.name
+			}
+			return n.name + "@" + n.resolvedVer
+		}
+		seedNames := make([]string, 0)
+		for lName, n := range nodesByLower {
+			if n.isDirect || (n.isProject && inDegree[lName] == 0) {
+				seedNames = append(seedNames, lName)
+			}
+		}
+		sort.Strings(seedNames)
+
+		pathsByLower := make(map[string][]string, len(nodesByLower))
+		queue := make([]string, 0, len(nodesByLower))
+		for _, s := range seedNames {
+			if _, seen := pathsByLower[s]; seen {
+				continue
+			}
+			n := nodesByLower[s]
+			pathsByLower[s] = []string{rootLabel, nodeLabel(n)}
+			queue = append(queue, s)
+		}
+		for head := 0; head < len(queue); head++ {
+			cur := queue[head]
+			curNode := nodesByLower[cur]
+			curPath := pathsByLower[cur]
+			for _, depLower := range curNode.deps {
+				child, exists := nodesByLower[depLower]
+				if !exists {
+					continue
+				}
+				if _, seen := pathsByLower[depLower]; seen {
+					continue
+				}
+				nextPath := make([]string, len(curPath)+1)
+				copy(nextPath, curPath)
+				nextPath[len(curPath)] = nodeLabel(child)
+				pathsByLower[depLower] = nextPath
+				queue = append(queue, depLower)
+			}
+		}
 
 		for _, name := range names {
 			entry := pkgs[name]
@@ -507,6 +743,22 @@ func ParsePackagesLock(lockPath, projectDisplayPath, inventoryDisplayPath string
 				depCtx = model.DepTransitive
 			}
 
+			lowerName := strings.ToLower(name)
+			var depPath []string
+			if depCtx == model.DepTransitive {
+				if p, ok := pathsByLower[lowerName]; ok && len(p) > 0 {
+					depPath = append([]string(nil), p...)
+				}
+			}
+			var resolvedDeps []string
+			if node, ok := nodesByLower[lowerName]; ok && len(node.deps) > 0 {
+				for _, dLower := range node.deps {
+					if child, ok := nodesByLower[dLower]; ok && !child.isProject && child.resolvedVer != "" {
+						resolvedDeps = append(resolvedDeps, child.name+"@"+child.resolvedVer)
+					}
+				}
+			}
+
 			res.Occurrences = append(res.Occurrences, model.PackageOccurrence{
 				Ecosystem:         model.EcosystemNuGet,
 				Name:              name,
@@ -515,6 +767,8 @@ func ParsePackagesLock(lockPath, projectDisplayPath, inventoryDisplayPath string
 				Context:           tfm,
 				InventoryPath:     inventoryDisplayPath,
 				DependencyContext: depCtx,
+				DependencyPath:    depPath,
+				Dependencies:      resolvedDeps,
 			})
 		}
 	}

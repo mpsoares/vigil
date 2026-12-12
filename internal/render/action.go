@@ -52,6 +52,8 @@ type ActionItem struct {
 	TopAdvisories  []ActionAdvisory
 	ProdProjects   []ActionProject
 	TestProjects   []ActionProject
+	DependencyPath []string
+	BaselineStatus string
 	FixCommands    []string
 	ActionGuidance string
 }
@@ -268,6 +270,8 @@ func buildActionItem(g PackageGroup) ActionItem {
 		TopAdvisories:  topAdvs,
 		ProdProjects:   prodProjs,
 		TestProjects:   testProjs,
+		DependencyPath: append([]string(nil), g.DependencyPath...),
+		BaselineStatus: g.BaselineStatus,
 		FixCommands:    cmds,
 		ActionGuidance: guidance,
 	}
@@ -452,9 +456,15 @@ func FormatActionMarkdown(report model.AssessmentReport) []byte {
 		fmt.Fprintf(&b, " — _%s_", strings.Join(gapParts, ", "))
 	}
 	b.WriteString("\n")
-	fmt.Fprintf(&b, "- **Action Summary:** `%d` packages to address (`%d` Quick Wins [Patch/Minor], `%d` Major Upgrades, `%d` Transitive/Unfixable) across `%d` prod and `%d` test projects\n\n",
+	fmt.Fprintf(&b, "- **Action Summary:** `%d` packages to address (`%d` Quick Wins [Patch/Minor], `%d` Major Upgrades, `%d` Transitive/Unfixable) across `%d` prod and `%d` test projects\n",
 		plan.TotalPackages, len(plan.QuickWins), len(plan.MajorUpgrades), len(plan.TransitiveOrUnfixable),
 		plan.ProdProjectCount, plan.TestProjectCount)
+	if report.BaselineSummary != nil {
+		bs := report.BaselineSummary
+		fmt.Fprintf(&b, "- **Baseline Diff (`%s`):** `%d` new, `%d` existing, `%d` resolved\n",
+			mdEscape(bs.BaselinePath), bs.NewCount, bs.ExistingCount, bs.ResolvedCount)
+	}
+	b.WriteString("\n")
 
 	if len(report.Findings) == 0 {
 		fmt.Fprintf(&b, "**No actionable vulnerabilities matched the selected scope and filters.**\n\n")
@@ -503,6 +513,38 @@ func FormatActionMarkdown(report model.AssessmentReport) []byte {
 	fmt.Fprintf(&b, "- [ ] Re-run verification and confirm policy passes (exit code `0`):\n\n")
 	fmt.Fprintf(&b, "```powershell\n%s\n```\n\n", plan.VerifyCommand)
 
+	if report.Licenses != nil {
+		lic := report.Licenses
+		fmt.Fprintf(&b, "## License Inventory (%d packages)\n\n", lic.TotalPackages)
+		fmt.Fprintf(&b, "- Permissive: `%d` | Weak-Copyleft: `%d` | Strong-Copyleft: `%d` | Unknown: `%d`\n",
+			lic.ByTier.Permissive, lic.ByTier.WeakCopyleft, lic.ByTier.StrongCopyleft, lic.ByTier.Unknown)
+		if len(lic.PolicyViolations) > 0 {
+			fmt.Fprintf(&b, "- **License Policy Violations (%d):**\n", len(lic.PolicyViolations))
+			for _, v := range lic.PolicyViolations {
+				fmt.Fprintf(&b, "  - [%s] `%s@%s` (%s) — `%s`\n",
+					strings.ToUpper(v.Tier), mdEscape(v.Package), mdEscape(v.ResolvedVersion), v.Ecosystem, mdEscape(v.License))
+			}
+		}
+		b.WriteByte('\n')
+	}
+
+	if len(report.SuppressedFindings) > 0 {
+		fmt.Fprintf(&b, "## Suppressed Findings (%d)\n\n", len(report.SuppressedFindings))
+		for _, sf := range report.SuppressedFindings {
+			fmt.Fprintf(&b, "- `%s` on `%s@%s` — %s _(expires `%s`, author: %s)_\n",
+				mdEscape(sf.Finding.Advisory.ID), mdEscape(sf.Finding.Package.Name), mdEscape(sf.Finding.Package.ResolvedVersion),
+				mdEscape(sf.Reason), mdEscape(sf.Expires), mdEscape(sf.Author))
+		}
+		b.WriteByte('\n')
+	}
+	if len(report.ExpiredSuppressions) > 0 {
+		fmt.Fprintf(&b, "## Expired Suppressions Warning (%d)\n\n", len(report.ExpiredSuppressions))
+		for _, exp := range report.ExpiredSuppressions {
+			fmt.Fprintf(&b, "- **EXPIRED `%s`** (`%s`): %s\n", mdEscape(exp.Expires), mdEscape(exp.ID), mdEscape(exp.Message))
+		}
+		b.WriteByte('\n')
+	}
+
 	if len(report.OperationalErrors) > 0 {
 		fmt.Fprintf(&b, "## Operational Warnings\n\n")
 		for _, oe := range report.OperationalErrors {
@@ -526,6 +568,9 @@ func writeActionItemMD(b *bytes.Buffer, item ActionItem) {
 	if item.MaxEPSS != nil {
 		sevBadge += fmt.Sprintf(" · EPSS %.0f%%", *item.MaxEPSS*100)
 	}
+	if item.BaselineStatus != "" {
+		sevBadge += " · " + strings.ToUpper(item.BaselineStatus)
+	}
 
 	targetStr := "no published fix"
 	if item.TargetVersion != "" {
@@ -540,6 +585,9 @@ func writeActionItemMD(b *bytes.Buffer, item ActionItem) {
 		item.Priority, sevBadge, mdEscape(item.PackageName), mdEscape(item.CurrentVersion), targetStr)
 	fmt.Fprintf(b, "- **Ecosystem / Scope:** %s (%s) — **%d advisories** (%s)\n",
 		item.Ecosystem, role, item.AdvisoryCount, formatSeverityChips(item.SeverityCounts))
+	if len(item.DependencyPath) > 0 {
+		fmt.Fprintf(b, "- **Introduced By:** `%s`\n", mdEscape(strings.Join(item.DependencyPath, " -> ")))
+	}
 	if item.ActionGuidance != "" {
 		fmt.Fprintf(b, "- **Action:** %s\n", mdEscape(item.ActionGuidance))
 	}

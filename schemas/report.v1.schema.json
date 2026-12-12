@@ -29,10 +29,11 @@
         "assessmentBoundary"
       ],
       "properties": {
-        "schemaVersion": { "type": "string", "const": "1.3.0" },
+        "schemaVersion": { "type": "string", "const": "1.4.0" },
         "toolVersion": { "type": "string" },
         "scanTimestamp": { "type": "string", "format": "date-time" },
         "targetPath": { "type": "string" },
+        "configPath": { "type": "string" },
         "advisorySource": { "type": "string" },
         "enrichmentSources": { "type": "array", "items": { "type": "string" } },
         "effectiveOptions": {
@@ -51,7 +52,9 @@
           ],
           "properties": {
             "ecosystem": { "type": "string", "enum": ["all", "nuget", "npm"] },
-            "format": { "type": "string", "enum": ["table", "json", "markdown", "action-md", "html", "sarif", "csv"] },
+            "sources": { "type": "array", "items": { "type": "string" } },
+            "enrichments": { "type": "array", "items": { "type": "string" } },
+            "format": { "type": "string", "enum": ["table", "json", "markdown", "action-md", "html", "sarif", "csv", "cyclonedx-json"] },
             "output": { "type": "string" },
             "outputDir": { "type": "string" },
             "splitBy": { "type": "string", "enum": ["service", "package"] },
@@ -62,6 +65,10 @@
             "failOnUnassessed": { "type": "boolean" },
             "minCoverage": { "type": "number", "minimum": 0, "maximum": 100 },
             "filterAffectsPolicy": { "type": "boolean" },
+            "baseline": { "type": "string" },
+            "failOnNewOnly": { "type": "boolean" },
+            "licenses": { "type": "boolean" },
+            "failOnLicense": { "type": "array", "items": { "type": "string" } },
             "severities": { "type": "array", "items": { "type": "string" } },
             "minSeverity": { "type": "string" },
             "fixableOnly": { "type": "boolean" },
@@ -82,6 +89,9 @@
             "excludeAdvisories": { "type": "array", "items": { "type": "string" } },
             "allowRestore": { "type": "boolean" },
             "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "configPath": { "type": "string" },
+            "cacheDir": { "type": "string" },
+            "cacheTtl": { "type": "string" },
             "noColor": { "type": "boolean" },
             "verbose": { "type": "boolean" }
           }
@@ -225,7 +235,9 @@
               "ecosystem": { "type": "string", "enum": ["NuGet", "npm"] },
               "name": { "type": "string" },
               "resolvedVersion": { "type": "string" },
-              "localAlias": { "type": "string" }
+              "localAlias": { "type": "string" },
+              "license": { "type": "string" },
+              "licenseTier": { "type": "string", "enum": ["permissive", "weak-copyleft", "strong-copyleft", "unknown"] }
             }
           },
           "locations": {
@@ -241,7 +253,11 @@
                 "dependencyContext": { "type": "string", "enum": ["direct", "transitive", "unknown"] },
                 "isDev": { "type": "boolean" },
                 "isOptional": { "type": "boolean" },
-                "isTestProject": { "type": "boolean" }
+                "isTestProject": { "type": "boolean" },
+                "dependencyPath": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                }
               }
             }
           },
@@ -253,6 +269,10 @@
               "isDev": { "type": "boolean" },
               "isOptional": { "type": "boolean" }
             }
+          },
+          "dependencyPath": {
+            "type": "array",
+            "items": { "type": "string" }
           },
           "advisory": {
             "type": "object",
@@ -317,7 +337,69 @@
           "upgradeType": { "type": "string", "enum": ["patch", "minor", "major"] },
           "isFixable": { "type": "boolean" },
           "testOnly": { "type": "boolean" },
+          "baselineStatus": { "type": "string", "enum": ["new", "existing"] },
+          "newlyKev": { "type": "boolean" },
           "limitations": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "baselineSummary": {
+      "type": "object",
+      "required": ["baselinePath", "new", "existing", "resolved"],
+      "properties": {
+        "baselinePath": { "type": "string" },
+        "new": { "type": "integer" },
+        "existing": { "type": "integer" },
+        "resolved": { "type": "integer" },
+        "newlyKev": { "type": "integer" },
+        "resolvedFindings": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "licenses": {
+      "type": "object",
+      "required": ["totalPackages", "byTier", "packages"],
+      "properties": {
+        "totalPackages": { "type": "integer" },
+        "byTier": {
+          "type": "object",
+          "properties": {
+            "permissive": { "type": "integer" },
+            "weakCopyleft": { "type": "integer" },
+            "strongCopyleft": { "type": "integer" },
+            "unknown": { "type": "integer" }
+          }
+        },
+        "policyViolations": { "type": "array", "items": { "type": "object" } },
+        "packages": { "type": "array", "items": { "type": "object" } }
+      }
+    },
+    "suppressedFindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["finding", "ruleId", "reason", "expires"],
+        "properties": {
+          "finding": { "type": "object" },
+          "ruleId": { "type": "string" },
+          "package": { "type": "string" },
+          "reason": { "type": "string" },
+          "author": { "type": "string" },
+          "expires": { "type": "string" }
+        }
+      }
+    },
+    "expiredSuppressions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "reason", "expires", "message"],
+        "properties": {
+          "id": { "type": "string" },
+          "package": { "type": "string" },
+          "reason": { "type": "string" },
+          "author": { "type": "string" },
+          "expires": { "type": "string" },
+          "message": { "type": "string" }
         }
       }
     },

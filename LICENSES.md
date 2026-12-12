@@ -1,6 +1,6 @@
 # Dependency License Inventory
 
-This document records all direct runtime and module dependencies of `vigil` (v1.2).
+This document records all direct runtime and module dependencies of `vigil` (v1.5.0).
 
 ## Direct Runtime Dependencies (Compiled into `vigil`)
 
@@ -10,6 +10,7 @@ This document records all direct runtime and module dependencies of `vigil` (v1.
 | `github.com/pandatix/go-cvss` (`30`, `31`, `40`) | `v0.6.4` | MIT | Spec-compliant CVSS v3.0, v3.1, and v4.0 vector parsing and base score computation |
 | `github.com/charmbracelet/bubbletea` | `v1.3.11` | MIT | Cross-platform interactive Terminal UI (TUI) event loop and keyboard handling (Windows & Linux) |
 | `github.com/charmbracelet/lipgloss` | `v1.1.1` | MIT | Terminal styling, borders, and color palette for TUI views |
+| `gopkg.in/yaml.v3` | `v3.0.1` | MIT / Apache-2.0 | Parsing repository configuration (`vigil.yaml` / `.vigil.yaml`) and expiring suppression rules |
 
 ## Transitive Runtime Dependencies (Brought in by Bubble Tea / Lip Gloss)
 

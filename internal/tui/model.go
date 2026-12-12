@@ -32,6 +32,7 @@ type resultsTab int
 const (
 	tabFindings resultsTab = iota
 	tabCoverage
+	tabLicenses
 )
 
 // Config field indices
@@ -46,6 +47,7 @@ const (
 	cfgDirectOnly
 	cfgExcludeOptional
 	cfgAllowRestore
+	cfgLicenses
 	cfgGroupBy
 	cfgFailOn
 	cfgFailOnKEV
@@ -93,6 +95,8 @@ type Model struct {
 	directOnly     bool
 	excludeOpt     bool
 	allowRestore   bool
+	licenses       bool
+	failOnLicense  []string
 	groupBy        string
 	sortMode       string
 	failOn         string
@@ -122,6 +126,7 @@ type Model struct {
 	projectGroups     []render.ProjectGroup
 	tab               resultsTab
 	coverageGapsOnly  bool
+	licenseTierFilter string // "" | strong-copyleft | weak-copyleft | unknown | permissive
 	searchActive      bool
 	searchQuery       string
 	cursor            int
@@ -131,11 +136,11 @@ type Model struct {
 	statusToastIsErr  bool
 
 	// Export modal state
-	exportFormats  []string
-	exportFmtIdx   int
-	exportPath     string
-	exportFocus    int // 0 = format, 1 = path, 2 = save button
-	exportErr      string
+	exportFormats []string
+	exportFmtIdx  int
+	exportPath    string
+	exportFocus   int // 0 = format, 1 = path, 2 = save button
+	exportErr     string
 }
 
 // NewModel constructs an interactive TUI model pre-populated from CLI options.
@@ -190,6 +195,8 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		directOnly:     opts.DirectOnly,
 		excludeOpt:     opts.ExcludeOptional,
 		allowRestore:   opts.AllowRestore,
+		licenses:       opts.Licenses,
+		failOnLicense:  append([]string(nil), opts.FailOnLicense...),
 		groupBy:        groupBy,
 		sortMode:       sortMode,
 		failOn:         opts.FailOn,
@@ -204,7 +211,7 @@ func NewModel(ctx context.Context, opts cli.Options, deps cli.ScanDependencies) 
 		excludePaths:   strings.Join(opts.ExcludePaths, ","),
 		excludePkgs:    strings.Join(exPkgs, ","),
 		excludeAdvs:    strings.Join(opts.ExcludeAdvisories, ","),
-		exportFormats:  []string{"action-md", "html", "json", "markdown", "sarif", "csv", "table"},
+		exportFormats:  []string{"action-md", "html", "json", "markdown", "sarif", "csv", "cyclonedx-json", "table"},
 		exportPath:     "vigil-report.md",
 	}
 	if opts.AutoRunTUI {
@@ -354,6 +361,8 @@ func (m *Model) buildOptions() (cli.Options, error) {
 		ExcludePaths:      exPaths,
 		ExcludePackages:   exPkgs,
 		AllowRestore:      m.allowRestore,
+		Licenses:          m.licenses,
+		FailOnLicense:     append([]string(nil), m.failOnLicense...),
 		TimeoutSeconds:    timeout,
 		NoColor:           m.theme.noColor,
 	}, nil
@@ -442,6 +451,9 @@ func (m *Model) activeRowCount() int {
 	if m.tab == tabCoverage {
 		return len(m.visibleCoverageItems())
 	}
+	if m.tab == tabLicenses {
+		return len(m.visibleLicenseItems())
+	}
 	switch m.groupBy {
 	case "package":
 		return len(m.packageGroups)
@@ -450,6 +462,35 @@ func (m *Model) activeRowCount() int {
 	default:
 		return len(m.filteredFindings)
 	}
+}
+
+func (m *Model) visibleLicenseItems() []model.LicenseInventoryItem {
+	if m.outcome.Report.Licenses == nil {
+		return nil
+	}
+	items := m.outcome.Report.Licenses.Packages
+	q := strings.ToLower(strings.TrimSpace(m.searchQuery))
+	out := make([]model.LicenseInventoryItem, 0, len(items))
+	for _, it := range items {
+		if m.licenseTierFilter != "" && it.Tier != m.licenseTierFilter {
+			continue
+		}
+		if m.prodOnly && it.IsDev != nil && *it.IsDev {
+			continue
+		}
+		if m.directOnly && it.Relationship != model.DepDirect {
+			continue
+		}
+		if q != "" &&
+			!strings.Contains(strings.ToLower(it.Name), q) &&
+			!strings.Contains(strings.ToLower(it.ResolvedVersion), q) &&
+			!strings.Contains(strings.ToLower(it.License), q) &&
+			!strings.Contains(strings.ToLower(it.Tier), q) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
 }
 
 func (m *Model) visibleCoverageItems() []model.CoverageItem {
@@ -704,6 +745,8 @@ func (m *Model) cycleConfigField(dir int) {
 		m.excludeOpt = !m.excludeOpt
 	case cfgAllowRestore:
 		m.allowRestore = !m.allowRestore
+	case cfgLicenses:
+		m.licenses = !m.licenses
 	case cfgGroupBy:
 		m.groupBy = cycleString(m.groupBy, []string{"package", "finding", "project"}, dir)
 	case cfgFailOn:
@@ -779,20 +822,45 @@ func (m Model) updateResults(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.recomputeResultsView()
 		}
 	case "1":
-		m.minSeverity = ""
-		m.recomputeResultsView()
+		if m.tab == tabLicenses {
+			m.licenseTierFilter = ""
+			m.clampCursor()
+		} else {
+			m.minSeverity = ""
+			m.recomputeResultsView()
+		}
 	case "2":
-		m.minSeverity = model.SeverityLow
-		m.recomputeResultsView()
+		if m.tab == tabLicenses {
+			m.licenseTierFilter = "strong-copyleft"
+			m.clampCursor()
+		} else {
+			m.minSeverity = model.SeverityLow
+			m.recomputeResultsView()
+		}
 	case "3":
-		m.minSeverity = model.SeverityMedium
-		m.recomputeResultsView()
+		if m.tab == tabLicenses {
+			m.licenseTierFilter = "weak-copyleft"
+			m.clampCursor()
+		} else {
+			m.minSeverity = model.SeverityMedium
+			m.recomputeResultsView()
+		}
 	case "4":
-		m.minSeverity = model.SeverityHigh
-		m.recomputeResultsView()
+		if m.tab == tabLicenses {
+			m.licenseTierFilter = "unknown"
+			m.clampCursor()
+		} else {
+			m.minSeverity = model.SeverityHigh
+			m.recomputeResultsView()
+		}
 	case "5":
-		m.minSeverity = model.SeverityCritical
-		m.recomputeResultsView()
+		if m.tab == tabLicenses {
+			m.licenseTierFilter = "permissive"
+			m.clampCursor()
+		} else {
+			m.minSeverity = model.SeverityCritical
+			m.recomputeResultsView()
+		}
 	case "f":
 		m.fixableOnly = !m.fixableOnly
 		if m.fixableOnly {
@@ -823,9 +891,17 @@ func (m Model) updateResults(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sortMode = cycleString(m.sortMode, []string{"cvss", "epss", "count", "package"}, 1)
 		m.recomputeResultsView()
 	case "v":
-		if m.tab == tabFindings {
+		hasLic := m.outcome.Report.Licenses != nil
+		switch m.tab {
+		case tabFindings:
 			m.tab = tabCoverage
-		} else {
+		case tabCoverage:
+			if hasLic {
+				m.tab = tabLicenses
+			} else {
+				m.tab = tabFindings
+			}
+		default:
 			m.tab = tabFindings
 		}
 		m.cursor = 0
@@ -839,7 +915,7 @@ func (m Model) updateResults(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.clampCursor()
 		}
 	case "enter":
-		if m.tab == tabFindings && m.activeRowCount() > 0 {
+		if (m.tab == tabFindings || m.tab == tabLicenses) && m.activeRowCount() > 0 {
 			m.detailScroll = 0
 			m.screen = screenDetail
 		}
@@ -883,13 +959,14 @@ func (m Model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m *Model) updateDefaultExportFilename() {
 	ext := map[string]string{
-		"action-md": ".md",
-		"html":      ".html",
-		"json":      ".json",
-		"markdown":  ".md",
-		"sarif":     ".sarif",
-		"csv":       ".csv",
-		"table":     ".txt",
+		"action-md":      ".md",
+		"html":           ".html",
+		"json":           ".json",
+		"markdown":       ".md",
+		"sarif":          ".sarif",
+		"csv":            ".csv",
+		"cyclonedx-json": ".cdx.json",
+		"table":          ".txt",
 	}[m.exportFormats[m.exportFmtIdx]]
 	if strings.HasPrefix(m.exportPath, "vigil-report.") || strings.TrimSpace(m.exportPath) == "" {
 		m.exportPath = "vigil-report" + ext
@@ -984,6 +1061,8 @@ func (m *Model) performExport() {
 		data, err = render.FormatSARIF(m.outcome.Report)
 	case "csv":
 		data, err = render.FormatCSV(m.outcome.Report)
+	case "cyclonedx-json":
+		data, err = render.FormatCycloneDX(m.outcome.Report, m.outcome.Occurrences)
 	default:
 		data = render.FormatTableWithOptions(m.outcome.Report, rOpts)
 	}
@@ -1046,6 +1125,7 @@ func (m Model) viewConfig() string {
 		{cfgDirectOnly, "Direct Dependencies Only", checkbox(m.directOnly), "hide transitive dependencies"},
 		{cfgExcludeOptional, "Exclude Optional", checkbox(m.excludeOpt), "hide optionalDependencies"},
 		{cfgAllowRestore, "Allow dotnet restore", checkbox(m.allowRestore), "run 'dotnet restore' if project.assets.json missing"},
+		{cfgLicenses, "Collect Package Licenses", checkbox(m.licenses), "zero-network SPDX license inventory (npm + local .nuspec)"},
 		{cfgGroupBy, "Group Results By", "< " + m.groupBy + " >", "package | finding | project"},
 		{cfgFailOn, "Policy Fail-On Threshold", "< " + m.failOn + " >", "high | critical | medium | low | none"},
 		{cfgFailOnKEV, "Fail on CISA KEV", checkbox(m.failOnKEV), "fail policy if any finding is known-exploited"},
@@ -1166,9 +1246,12 @@ func (m Model) viewResults() string {
 	b.WriteString(strings.Repeat("─", maxInt(60, minInt(m.width, 140))) + "\n")
 
 	// Main list viewport
-	if m.tab == tabCoverage {
+	switch m.tab {
+	case tabCoverage:
 		b.WriteString(m.renderCoverageTable())
-	} else {
+	case tabLicenses:
+		b.WriteString(m.renderLicensesTable())
+	default:
 		b.WriteString(m.renderFindingsTable())
 	}
 
@@ -1181,10 +1264,13 @@ func (m Model) viewResults() string {
 			b.WriteString(m.theme.ok.Render(m.statusToast) + "\n")
 		}
 	}
-	if m.tab == tabCoverage {
-		b.WriteString(m.theme.dim.Render("↑/↓ scroll • a toggle gaps-only • / search • v back to Findings • e export • c config • ? help • q quit") + "\n")
-	} else {
-		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 sev • f fix • p prod • d direct • x KEV • g group • o sort • / search • v cov • e export • c cfg • ? help • q quit") + "\n")
+	switch m.tab {
+	case tabCoverage:
+		b.WriteString(m.theme.dim.Render("↑/↓ scroll • a toggle gaps-only • / search • v cycle tabs • e export • c config • ? help • q quit") + "\n")
+	case tabLicenses:
+		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 tier (1:ALL 2:Strong 3:Weak 4:Unk 5:Perm) • p prod • d direct • / search • v tabs • e export • q quit") + "\n")
+	default:
+		b.WriteString(m.theme.dim.Render("↑/↓ select • Enter details • 1-5 sev • f fix • p prod • d direct • x KEV • g group • o sort • / search • v tabs • e export • c cfg • ? help • q quit") + "\n")
 	}
 
 	return b.String()
@@ -1208,6 +1294,11 @@ func (m Model) renderFilterChips() string {
 	parts := []string{
 		chip(tabFindingsLabel, m.tab == tabFindings),
 		chip(tabCoverageLabel, m.tab == tabCoverage),
+	}
+	if m.outcome.Report.Licenses != nil {
+		parts = append(parts, chip(fmt.Sprintf("Licenses (%d)", m.outcome.Report.Licenses.TotalPackages), m.tab == tabLicenses))
+	}
+	parts = append(parts,
 		" ",
 		chip("Sev:"+minSev, m.minSeverity != ""),
 		chip("Fixable", m.fixableOnly),
@@ -1217,6 +1308,9 @@ func (m Model) renderFilterChips() string {
 		chip("KEV", m.kevOnly),
 		chip("Group:"+m.groupBy, true),
 		chip("Sort:"+m.sortMode, false),
+	)
+	if m.tab == tabLicenses && m.licenseTierFilter != "" {
+		parts = append(parts, chip("Tier:"+m.licenseTierFilter, true))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1256,6 +1350,9 @@ func (m Model) renderFindingsTable() string {
 			}
 			if g.HasKEV {
 				sevText += " KEV"
+			}
+			if g.BaselineStatus != "" {
+				sevText += " [" + strings.ToUpper(g.BaselineStatus) + "]"
 			}
 			fix := "none"
 			if g.TargetFix != "" {
@@ -1313,6 +1410,9 @@ func (m Model) renderFindingsTable() string {
 			}
 			if f.ThreatIntel != nil && f.ThreatIntel.KnownExploited {
 				sevText += " KEV"
+			}
+			if f.BaselineStatus != "" {
+				sevText += " [" + strings.ToUpper(f.BaselineStatus) + "]"
 			}
 			fix := "none"
 			if f.RecommendedFix != "" {
@@ -1380,8 +1480,80 @@ func (m Model) renderCoverageTable() string {
 	return b.String()
 }
 
+func (m Model) renderLicensesTable() string {
+	vp := m.viewportRows()
+	items := m.visibleLicenseItems()
+	var b strings.Builder
+
+	lic := m.outcome.Report.Licenses
+	if lic != nil {
+		b.WriteString(m.theme.dim.Render(fmt.Sprintf(
+			"  Tiers — Permissive: %d  Weak-Copyleft: %d  Strong-Copyleft: %d  Unknown: %d  Violations: %d",
+			lic.ByTier.Permissive, lic.ByTier.WeakCopyleft, lic.ByTier.StrongCopyleft, lic.ByTier.Unknown, len(lic.PolicyViolations),
+		)) + "\n")
+	}
+	b.WriteString(m.theme.headerRow.Render(fmt.Sprintf("  %-16s %-6s %-32s %-12s %-12s %-24s %s",
+		"TIER", "ECO", "PACKAGE", "VERSION", "CONTEXT", "LICENSE", "PROJECTS")) + "\n")
+
+	if len(items) == 0 {
+		b.WriteString(m.theme.dim.Render("  No packages match the current license filter.") + "\n")
+		return b.String()
+	}
+
+	end := m.scroll + vp
+	if end > len(items) {
+		end = len(items)
+	}
+	for i := m.scroll; i < end; i++ {
+		it := items[i]
+		tierLabel := strings.ToUpper(it.Tier)
+		if it.Allowed {
+			tierLabel += " (ALLOW)"
+		}
+		ctx := formatCtxShort(it.Relationship, it.IsDev, nil)
+		proj := fmt.Sprintf("%d proj", len(it.Projects))
+		if len(it.Projects) == 1 {
+			proj = trunc(render.SanitizeTerminalText(it.Projects[0]), 28)
+		}
+		line := fmt.Sprintf("%-16s %-6s %-32s %-12s %-12s %-24s %s",
+			trunc(tierLabel, 16), it.Ecosystem,
+			trunc(render.SanitizeTerminalText(it.Name), 32),
+			trunc(it.ResolvedVersion, 12),
+			ctx,
+			trunc(render.SanitizeTerminalText(it.License), 24),
+			proj)
+		if i == m.cursor {
+			b.WriteString(m.theme.activeRow.Render("▶ "+line) + "\n")
+		} else {
+			b.WriteString("  " + line + "\n")
+		}
+	}
+	if len(items) > vp {
+		b.WriteString(m.theme.dim.Render(fmt.Sprintf("  [%d–%d of %d licensed packages]", m.scroll+1, end, len(items))) + "\n")
+	}
+	return b.String()
+}
+
 func (m Model) viewDetail() string {
 	var content strings.Builder
+	if m.tab == tabLicenses {
+		items := m.visibleLicenseItems()
+		if m.cursor >= len(items) {
+			return ""
+		}
+		it := items[m.cursor]
+		content.WriteString(m.theme.title.Render(fmt.Sprintf("%s  %s@%s", it.Ecosystem, render.SanitizeTerminalText(it.Name), it.ResolvedVersion)) + "\n\n")
+		content.WriteString(fmt.Sprintf("License:       %s (%s)\n", render.SanitizeTerminalText(it.License), it.Tier))
+		content.WriteString(fmt.Sprintf("Context:       %s\n", formatCtxShort(it.Relationship, it.IsDev, nil)))
+		if it.Allowed {
+			content.WriteString(m.theme.ok.Render(fmt.Sprintf("Policy Allow:  Allowed (%s)", render.SanitizeTerminalText(it.AllowReason))) + "\n")
+		}
+		content.WriteString("\nAffected Projects:\n")
+		for _, p := range it.Projects {
+			content.WriteString("  • " + render.SanitizeTerminalText(p) + "\n")
+		}
+		return m.theme.box.Render(content.String()) + "\n" + m.theme.dim.Render("Esc / Enter / Backspace back to Licenses tab") + "\n"
+	}
 	switch m.groupBy {
 	case "package":
 		if m.cursor >= len(m.packageGroups) {
@@ -1393,6 +1565,16 @@ func (m Model) viewDetail() string {
 			content.WriteString(fmt.Sprintf("Local Alias:   %s\n", render.SanitizeTerminalText(g.LocalAlias)))
 		}
 		content.WriteString(fmt.Sprintf("Context:       %s\n", formatCtxShort(g.Relationship, g.IsDev, g.IsOptional)))
+		if g.License != "" {
+			content.WriteString(fmt.Sprintf("License:       %s (%s)\n", render.SanitizeTerminalText(g.License), g.LicenseTier))
+		}
+		if len(g.DependencyPath) > 0 {
+			chain := make([]string, len(g.DependencyPath))
+			for i, seg := range g.DependencyPath {
+				chain[i] = render.SanitizeTerminalText(seg)
+			}
+			content.WriteString(fmt.Sprintf("Introduced By: %s\n", strings.Join(chain, " -> ")))
+		}
 		content.WriteString(fmt.Sprintf("Advisories:    %d (%s)\n", g.AdvisoryCount, formatSevChips(g.Counts)))
 		if g.TargetFix != "" {
 			content.WriteString(m.theme.ok.Render(fmt.Sprintf("Target Fix:    >= %s (resolves %d/%d advisories)", g.TargetFix, g.FixableCount, g.AdvisoryCount)) + "\n")
@@ -1481,6 +1663,16 @@ func (m Model) viewDetail() string {
 			content.WriteString(fmt.Sprintf("Aliases:       %s\n", strings.Join(f.Advisory.Aliases, ", ")))
 		}
 		content.WriteString(fmt.Sprintf("Context:       %s\n", formatCtxShort(f.DependencyContext.Relationship, f.DependencyContext.IsDev, f.DependencyContext.IsOptional)))
+		if f.Package.License != "" {
+			content.WriteString(fmt.Sprintf("License:       %s (%s)\n", render.SanitizeTerminalText(f.Package.License), f.Package.LicenseTier))
+		}
+		if len(f.DependencyPath) > 0 {
+			chain := make([]string, len(f.DependencyPath))
+			for i, seg := range f.DependencyPath {
+				chain[i] = render.SanitizeTerminalText(seg)
+			}
+			content.WriteString(fmt.Sprintf("Introduced By: %s\n", strings.Join(chain, " -> ")))
+		}
 		if f.RecommendedFix != "" {
 			content.WriteString(m.theme.ok.Render(fmt.Sprintf("Recommended:   >= %s", f.RecommendedFix)) + "\n")
 		}
@@ -1497,7 +1689,15 @@ func (m Model) viewDetail() string {
 		}
 		content.WriteString("\nAffected Locations:\n")
 		for _, l := range f.Locations {
-			content.WriteString(fmt.Sprintf("  • %s [%s] (%s)\n", render.SanitizeTerminalText(l.ProjectPath), render.SanitizeTerminalText(l.Context), render.SanitizeTerminalText(l.InventoryPath)))
+			locLine := fmt.Sprintf("  • %s [%s] (%s)", render.SanitizeTerminalText(l.ProjectPath), render.SanitizeTerminalText(l.Context), render.SanitizeTerminalText(l.InventoryPath))
+			if len(l.DependencyPath) > 0 {
+				chain := make([]string, len(l.DependencyPath))
+				for i, seg := range l.DependencyPath {
+					chain[i] = render.SanitizeTerminalText(seg)
+				}
+				locLine += "\n      via " + strings.Join(chain, " -> ")
+			}
+			content.WriteString(locLine + "\n")
 		}
 		if len(f.Remediation) > 0 {
 			content.WriteString("\nPublished Remediation Candidates:\n")
@@ -1538,7 +1738,7 @@ func (m Model) viewExport() string {
 	var form strings.Builder
 	form.WriteString(m.theme.title.Render("Export Current Filtered Report") + "\n\n")
 
-	fmtLine := fmt.Sprintf("%-14s < %s >  %s", "Format:", m.exportFormats[m.exportFmtIdx], m.theme.dim.Render("(←/→ cycle: action-md, html, json, markdown, sarif, csv, table)"))
+	fmtLine := fmt.Sprintf("%-14s < %s >  %s", "Format:", m.exportFormats[m.exportFmtIdx], m.theme.dim.Render("(←/→ cycle: action-md, html, json, markdown, sarif, csv, cyclonedx-json, table)"))
 	if m.exportFocus == 0 {
 		form.WriteString(m.theme.activeRow.Render("▶ "+fmtLine) + "\n")
 	} else {

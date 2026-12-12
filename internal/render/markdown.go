@@ -21,6 +21,11 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 	}
 	fmt.Fprintf(&b, "- **Assessment Status:** `%s` | **Policy Status:** `%s` (`--fail-on %s`)\n",
 		report.AssessmentStatus, report.PolicyStatus, mdEscape(report.Metadata.EffectiveOptions.FailOn))
+	if report.BaselineSummary != nil {
+		bs := report.BaselineSummary
+		fmt.Fprintf(&b, "- **Baseline Diff (`%s`):** New: `%d` | Existing: `%d` | Resolved: `%d`\n",
+			mdEscape(bs.BaselinePath), bs.NewCount, bs.ExistingCount, bs.ResolvedCount)
+	}
 
 	eligible := report.Coverage.Discovered - report.Coverage.Excluded
 	fmt.Fprintf(&b, "- **Coverage:** `%d/%d` eligible projects assessed (`%.1f%%`) — Unassessed: `%d`, Unsupported: `%d`, Failed: `%d`, Excluded: `%d`\n\n",
@@ -96,13 +101,20 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 			if g.MaxEPSS != nil {
 				sev += fmt.Sprintf(" (EPSS %.1f%%)", *g.MaxEPSS*100)
 			}
+			if g.BaselineStatus != "" {
+				sev += " `" + strings.ToUpper(g.BaselineStatus) + "`"
+			}
 			fix := "none listed"
 			if g.TargetFix != "" {
 				fix = "`>= " + mdEscape(g.TargetFix) + "`"
 			}
-			fmt.Fprintf(&b, "| **%s** | %s | `%s` | `%s` | `%s` | %d (%s) | %s | %d |\n",
+			ctxBadge := "`" + formatContextBadge(g.Relationship, g.IsDev, g.IsOptional) + "`"
+			if len(g.DependencyPath) > 0 {
+				ctxBadge += "<br>Introduced by: `" + mdEscape(strings.Join(g.DependencyPath, " -> ")) + "`"
+			}
+			fmt.Fprintf(&b, "| **%s** | %s | `%s` | `%s` | %s | %d (%s) | %s | %d |\n",
 				sev, g.Ecosystem, mdEscape(g.Name), mdEscape(g.ResolvedVersion),
-				formatContextBadge(g.Relationship, g.IsDev, g.IsOptional),
+				ctxBadge,
 				g.AdvisoryCount, formatSeverityChips(g.Counts), fix, len(g.Projects))
 		}
 		b.WriteByte('\n')
@@ -126,14 +138,26 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 					sev += fmt.Sprintf(" (EPSS %.1f%%)", *f.ThreatIntel.EPSSScore*100)
 				}
 			}
+			if f.BaselineStatus != "" {
+				sev += " `" + strings.ToUpper(f.BaselineStatus) + "`"
+			}
 			fix := "none listed"
 			if f.RecommendedFix != "" {
 				fix = "`" + mdEscape(f.RecommendedFix) + "`"
 			}
+			summaryCell := mdEscape(truncateText(f.Advisory.Summary, 100))
+			if len(f.DependencyPath) > 0 {
+				chain := "Introduced by: `" + mdEscape(strings.Join(f.DependencyPath, " -> ")) + "`"
+				if summaryCell != "" {
+					summaryCell += "<br>" + chain
+				} else {
+					summaryCell = chain
+				}
+			}
 			fmt.Fprintf(&b, "| **%s** | %s | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
 				sev, f.Package.Ecosystem, mdEscape(f.Package.Name), mdEscape(f.Package.ResolvedVersion),
 				formatContextBadge(f.DependencyContext.Relationship, f.DependencyContext.IsDev, f.DependencyContext.IsOptional),
-				mdEscape(f.Advisory.ID), fix, mdEscape(truncateText(f.Advisory.Summary, 100)))
+				mdEscape(f.Advisory.ID), fix, summaryCell)
 		}
 		b.WriteByte('\n')
 	}
@@ -146,6 +170,40 @@ func FormatMarkdown(report model.AssessmentReport, opts RenderOptions) []byte {
 			fmt.Fprintf(&b, "| `%s` | %s | `%s` | %s |\n", item.Status, mdEscape(item.Ecosystem), mdEscape(item.ProjectPath), mdEscape(item.Reason))
 		}
 		fmt.Fprintf(&b, "\n</details>\n\n")
+	}
+
+	if report.Licenses != nil {
+		lic := report.Licenses
+		fmt.Fprintf(&b, "## License Inventory (%d packages)\n\n", lic.TotalPackages)
+		fmt.Fprintf(&b, "| Permissive | Weak-Copyleft | Strong-Copyleft | Unknown | Policy Violations |\n| ---: | ---: | ---: | ---: | ---: |\n")
+		fmt.Fprintf(&b, "| %d | %d | %d | %d | %d |\n\n",
+			lic.ByTier.Permissive, lic.ByTier.WeakCopyleft, lic.ByTier.StrongCopyleft, lic.ByTier.Unknown, len(lic.PolicyViolations))
+		if len(lic.PolicyViolations) > 0 {
+			fmt.Fprintf(&b, "| Tier | Ecosystem | Package | Version | License |\n| --- | --- | --- | --- | --- |\n")
+			for _, v := range lic.PolicyViolations {
+				fmt.Fprintf(&b, "| **%s** | %s | `%s` | `%s` | `%s` |\n",
+					strings.ToUpper(v.Tier), v.Ecosystem, mdEscape(v.Package), mdEscape(v.ResolvedVersion), mdEscape(v.License))
+			}
+			b.WriteByte('\n')
+		}
+	}
+
+	if len(report.SuppressedFindings) > 0 {
+		fmt.Fprintf(&b, "## Suppressed Findings (%d)\n\n", len(report.SuppressedFindings))
+		fmt.Fprintf(&b, "| Advisory | Package | Version | Reason | Author | Expires |\n| --- | --- | --- | --- | --- | --- |\n")
+		for _, sf := range report.SuppressedFindings {
+			fmt.Fprintf(&b, "| `%s` | `%s` | `%s` | %s | %s | `%s` |\n",
+				mdEscape(sf.Finding.Advisory.ID), mdEscape(sf.Finding.Package.Name), mdEscape(sf.Finding.Package.ResolvedVersion),
+				mdEscape(sf.Reason), mdEscape(sf.Author), mdEscape(sf.Expires))
+		}
+		b.WriteByte('\n')
+	}
+	if len(report.ExpiredSuppressions) > 0 {
+		fmt.Fprintf(&b, "## Expired Suppressions Warning (%d)\n\n", len(report.ExpiredSuppressions))
+		for _, exp := range report.ExpiredSuppressions {
+			fmt.Fprintf(&b, "- **Expired %s** (`%s`): %s\n", mdEscape(exp.Expires), mdEscape(exp.ID), mdEscape(exp.Message))
+		}
+		b.WriteByte('\n')
 	}
 
 	if len(report.OperationalErrors) > 0 {

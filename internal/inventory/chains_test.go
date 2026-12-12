@@ -1,0 +1,246 @@
+package inventory
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/mpsoares/vigil/internal/model"
+)
+
+func TestNuGet_ProjectAssets_TransitiveChain_And_CycleSafety(t *testing.T) {
+	dir := t.TempDir()
+	assetsPath := filepath.Join(dir, "project.assets.json")
+	// Includes:
+	// - OrdersApi.csproj -> DirectPkg@1.2.3 -> MidPkg@2.0.0 -> VulnLeaf@0.4.1
+	// - OrdersApi.csproj -> DirectPkg@1.2.3 -> VulnShort@0.9.0 (also reachable via longer path through MidPkg)
+	// - OrdersApi.csproj -> SharedLib (ProjectReference) -> ViaProjPkg@3.0.0
+	// - Cycle: CycleA@1.0.0 <-> CycleB@1.0.0
+	content := `{
+  "version": 3,
+  "targets": {
+    "net8.0": {
+      "DirectPkg/1.2.3": {
+        "type": "package",
+        "dependencies": {
+          "MidPkg": "2.0.0",
+          "VulnShort": "0.9.0",
+          "CycleA": "1.0.0"
+        }
+      },
+      "MidPkg/2.0.0": {
+        "type": "package",
+        "dependencies": {
+          "VulnLeaf": "0.4.1",
+          "VulnShort": "0.9.0"
+        }
+      },
+      "VulnLeaf/0.4.1": { "type": "package" },
+      "VulnShort/0.9.0": { "type": "package" },
+      "CycleA/1.0.0": {
+        "type": "package",
+        "dependencies": { "CycleB": "1.0.0" }
+      },
+      "CycleB/1.0.0": {
+        "type": "package",
+        "dependencies": { "CycleA": "1.0.0" }
+      },
+      "SharedLib/1.0.0": {
+        "type": "project",
+        "dependencies": { "ViaProjPkg": "3.0.0" }
+      },
+      "ViaProjPkg/3.0.0": { "type": "package" }
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net8.0": ["DirectPkg >= 1.2.3", "SharedLib >= 1.0.0"]
+  },
+  "project": {
+    "frameworks": {
+      "net8.0": { "targetAlias": "net8.0", "dependencies": { "DirectPkg": {} } }
+    }
+  }
+}`
+	if err := os.WriteFile(assetsPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ParseProjectAssets(assetsPath, "src/OrdersApi/OrdersApi.csproj", "src/OrdersApi/obj/project.assets.json")
+	if err != nil {
+		t.Fatalf("ParseProjectAssets failed: %v", err)
+	}
+
+	byName := make(map[string]model.PackageOccurrence)
+	for _, o := range res.Occurrences {
+		byName[o.Name] = o
+	}
+
+	// Direct package has no transitive dependencyPath
+	if len(byName["DirectPkg"].DependencyPath) != 0 {
+		t.Errorf("direct package should not have transitive DependencyPath, got %v", byName["DirectPkg"].DependencyPath)
+	}
+	if len(byName["DirectPkg"].Dependencies) != 3 {
+		t.Errorf("expected 3 child deps on DirectPkg, got %v", byName["DirectPkg"].Dependencies)
+	}
+
+	wantLeaf := []string{"OrdersApi.csproj", "DirectPkg@1.2.3", "MidPkg@2.0.0", "VulnLeaf@0.4.1"}
+	if !reflect.DeepEqual(byName["VulnLeaf"].DependencyPath, wantLeaf) {
+		t.Errorf("VulnLeaf path = %v, want %v", byName["VulnLeaf"].DependencyPath, wantLeaf)
+	}
+
+	// Shortest path wins over longer path through MidPkg
+	wantShort := []string{"OrdersApi.csproj", "DirectPkg@1.2.3", "VulnShort@0.9.0"}
+	if !reflect.DeepEqual(byName["VulnShort"].DependencyPath, wantShort) {
+		t.Errorf("VulnShort path = %v, want %v", byName["VulnShort"].DependencyPath, wantShort)
+	}
+
+	// Traverses internal ProjectReference without emitting SharedLib as external package
+	if _, exists := byName["SharedLib"]; exists {
+		t.Errorf("SharedLib must not be emitted as an external package")
+	}
+	wantViaProj := []string{"OrdersApi.csproj", "SharedLib", "ViaProjPkg@3.0.0"}
+	if !reflect.DeepEqual(byName["ViaProjPkg"].DependencyPath, wantViaProj) {
+		t.Errorf("ViaProjPkg path = %v, want %v", byName["ViaProjPkg"].DependencyPath, wantViaProj)
+	}
+
+	// Cyclic nodes resolve cleanly without infinite loop
+	wantCycleB := []string{"OrdersApi.csproj", "DirectPkg@1.2.3", "CycleA@1.0.0", "CycleB@1.0.0"}
+	if !reflect.DeepEqual(byName["CycleB"].DependencyPath, wantCycleB) {
+		t.Errorf("CycleB path = %v, want %v", byName["CycleB"].DependencyPath, wantCycleB)
+	}
+}
+
+func TestNuGet_PackagesLock_TransitiveChain_And_CycleSafety(t *testing.T) {
+	dir := t.TempDir()
+	lockPath := filepath.Join(dir, "packages.lock.json")
+	content := `{
+  "version": 1,
+  "dependencies": {
+    "net8.0": {
+      "TopPkg": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "dependencies": { "CyclicA": "2.0.0" }
+      },
+      "CyclicA": {
+        "type": "Transitive",
+        "resolved": "2.0.0",
+        "dependencies": { "CyclicB": "2.1.0" }
+      },
+      "CyclicB": {
+        "type": "Transitive",
+        "resolved": "2.1.0",
+        "dependencies": { "CyclicA": "2.0.0" }
+      }
+    }
+  }
+}`
+	if err := os.WriteFile(lockPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ParsePackagesLock(lockPath, "App/App.csproj", "App/packages.lock.json")
+	if err != nil {
+		t.Fatalf("ParsePackagesLock failed: %v", err)
+	}
+	byName := make(map[string]model.PackageOccurrence)
+	for _, o := range res.Occurrences {
+		byName[o.Name] = o
+	}
+	want := []string{"App.csproj", "TopPkg@1.0.0", "CyclicA@2.0.0", "CyclicB@2.1.0"}
+	if !reflect.DeepEqual(byName["CyclicB"].DependencyPath, want) {
+		t.Errorf("CyclicB path = %v, want %v", byName["CyclicB"].DependencyPath, want)
+	}
+}
+
+func TestNPM_LockfileV3_TransitiveChain_Nested_Workspace_Cycle(t *testing.T) {
+	dir := t.TempDir()
+	pkgJSON := `{
+  "name": "web-app",
+  "dependencies": {
+    "express": "^4.18.0"
+  }
+}`
+	lockJSON := `{
+  "name": "web-app",
+  "lockfileVersion": 3,
+  "packages": {
+    "": {
+      "name": "web-app",
+      "dependencies": { "express": "^4.18.0", "@org/ws": "*" }
+    },
+    "packages/ws": {
+      "name": "@org/ws",
+      "dependencies": { "ws-direct": "^1.0.0" }
+    },
+    "node_modules/@org/ws": {
+      "resolved": "packages/ws",
+      "link": true
+    },
+    "node_modules/express": {
+      "version": "4.18.2",
+      "dependencies": { "body-parser": "^1.20.0", "cyc-a": "^1.0.0" }
+    },
+    "node_modules/body-parser": {
+      "version": "1.20.1",
+      "dependencies": { "qs": "^6.11.0" }
+    },
+    "node_modules/body-parser/node_modules/qs": {
+      "version": "6.11.0"
+    },
+    "node_modules/cyc-a": {
+      "version": "1.0.0",
+      "dependencies": { "cyc-b": "^1.0.0" }
+    },
+    "node_modules/cyc-b": {
+      "version": "1.0.0",
+      "dependencies": { "cyc-a": "^1.0.0" }
+    },
+    "node_modules/ws-direct": {
+      "version": "1.0.0",
+      "dependencies": { "ws-leaf": "^0.2.0" }
+    },
+    "node_modules/ws-leaf": {
+      "version": "0.2.0"
+    }
+  }
+}`
+	pkgPath := filepath.Join(dir, "package.json")
+	lockPath := filepath.Join(dir, "package-lock.json")
+	if err := os.WriteFile(pkgPath, []byte(pkgJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lockPath, []byte(lockJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := ParseNPMLockfile(lockPath, pkgPath, "frontend/package.json", "frontend/package-lock.json", "package-lock.json")
+	if err != nil {
+		t.Fatalf("ParseNPMLockfile failed: %v", err)
+	}
+
+	byName := make(map[string]model.PackageOccurrence)
+	for _, o := range res.Occurrences {
+		byName[o.Name] = o
+	}
+
+	// Nested transitive package qs under body-parser
+	wantQS := []string{"package.json", "express@4.18.2", "body-parser@1.20.1", "qs@6.11.0"}
+	if !reflect.DeepEqual(byName["qs"].DependencyPath, wantQS) {
+		t.Errorf("qs path = %v, want %v", byName["qs"].DependencyPath, wantQS)
+	}
+
+	// Workspace transitive package ws-leaf
+	wantWSLeaf := []string{"packages/ws", "ws-direct@1.0.0", "ws-leaf@0.2.0"}
+	if !reflect.DeepEqual(byName["ws-leaf"].DependencyPath, wantWSLeaf) {
+		t.Errorf("ws-leaf path = %v, want %v", byName["ws-leaf"].DependencyPath, wantWSLeaf)
+	}
+
+	// Cyclic npm dependency resolves cleanly
+	wantCycB := []string{"package.json", "express@4.18.2", "cyc-a@1.0.0", "cyc-b@1.0.0"}
+	if !reflect.DeepEqual(byName["cyc-b"].DependencyPath, wantCycB) {
+		t.Errorf("cyc-b path = %v, want %v", byName["cyc-b"].DependencyPath, wantCycB)
+	}
+}

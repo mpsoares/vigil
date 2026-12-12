@@ -21,12 +21,13 @@ type RestoreFunc func(ctx context.Context, csprojPath string) error
 
 // Options configures project discovery and inventory parsing.
 type Options struct {
-	Target       string
-	Ecosystem    string // all | nuget | npm
-	ExcludePaths []string
-	AllowRestore bool
-	RestoreFn    RestoreFunc
-	VerboseLog   func(format string, args ...any)
+	Target          string
+	Ecosystem       string // all | nuget | npm
+	ExcludePaths    []string
+	AllowRestore    bool
+	IncludeLicenses bool
+	RestoreFn       RestoreFunc
+	VerboseLog      func(format string, args ...any)
 }
 
 // Result contains all discovered inventory occurrences, coverage metadata, and operational errors.
@@ -51,7 +52,7 @@ var skipWalkDirs = map[string]bool{
 // NuGet and npm inventories, and isolates parse failures per project.
 func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 	res := Result{
-		Occurrences: []model.PackageOccurrence{},
+		Occurrences:   []model.PackageOccurrence{},
 		AssessedFiles: []model.InventoryFile{},
 		Coverage: model.CoverageSummary{
 			Items:            []model.CoverageItem{},
@@ -303,7 +304,7 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 
 		if assetsExists {
 			relAssets := inventory.DisplayPath(res.RootDir, assetsPath)
-			parsed, parseErr := inventory.ParseProjectAssets(assetsPath, relProj, relAssets)
+			parsed, parseErr := inventory.ParseProjectAssetsWithOptions(assetsPath, relProj, relAssets, opts.IncludeLicenses)
 			if parseErr != nil {
 				addCoverage(&res.Coverage, model.CoverageItem{
 					ProjectPath:   relProj,
@@ -435,7 +436,7 @@ func DiscoverAndParse(ctx context.Context, opts Options) (Result, error) {
 		}
 
 		relLock := inventory.DisplayPath(res.RootDir, lockPath)
-		parsed, parseErr := inventory.ParseNPMLockfile(lockPath, pkgJSON, relProj, relLock, lockKind)
+		parsed, parseErr := inventory.ParseNPMLockfileWithOptions(lockPath, pkgJSON, relProj, relLock, lockKind, opts.IncludeLicenses)
 		if parseErr != nil {
 			if errors.Is(parseErr, inventory.ErrUnsupportedNPMLockfile) {
 				addCoverage(&res.Coverage, model.CoverageItem{

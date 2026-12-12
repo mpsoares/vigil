@@ -70,6 +70,15 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 		SanitizeTerminalText(report.Metadata.EffectiveOptions.FailOn),
 		report.Metadata.EffectiveOptions.FailOnUnknown,
 	)
+	if report.BaselineSummary != nil {
+		bs := report.BaselineSummary
+		fmt.Fprintf(&b, "Baseline Diff (%s): New: %d | Existing: %d | Resolved: %d",
+			SanitizeTerminalText(bs.BaselinePath), bs.NewCount, bs.ExistingCount, bs.ResolvedCount)
+		if bs.NewlyKEVCount > 0 {
+			fmt.Fprintf(&b, " | Newly KEV: %d", bs.NewlyKEVCount)
+		}
+		b.WriteByte('\n')
+	}
 
 	// Prominent coverage percentage + warning when projects are unassessed
 	eligible := report.Coverage.Discovered - report.Coverage.Excluded
@@ -151,6 +160,59 @@ func FormatTableWithOptions(report model.AssessmentReport, opts RenderOptions) [
 		}
 		if len(report.Metadata.AssessedFiles) > maxSnap {
 			fmt.Fprintf(&b, "  ... and %d more assessed inventories (use --show-coverage all or --format json to view all)\n", len(report.Metadata.AssessedFiles)-maxSnap)
+		}
+		b.WriteByte('\n')
+	}
+
+	// 5a. Opt-in License Inventory Summary
+	if report.Licenses != nil {
+		lic := report.Licenses
+		fmt.Fprintf(&b, "License Inventory (%d unique packages): Permissive: %d | Weak-Copyleft: %d | Strong-Copyleft: %d | Unknown: %d\n",
+			lic.TotalPackages, lic.ByTier.Permissive, lic.ByTier.WeakCopyleft, lic.ByTier.StrongCopyleft, lic.ByTier.Unknown)
+		if len(lic.PolicyViolations) > 0 {
+			fmt.Fprintf(&b, "  License Policy Violations (%d):\n", len(lic.PolicyViolations))
+			for _, v := range lic.PolicyViolations {
+				fmt.Fprintf(&b, "    - [%s] %s %s@%s — %s\n",
+					strings.ToUpper(v.Tier),
+					SanitizeTerminalText(string(v.Ecosystem)),
+					SanitizeTerminalText(v.Package),
+					SanitizeTerminalText(v.ResolvedVersion),
+					SanitizeTerminalText(v.License),
+				)
+			}
+		}
+		b.WriteByte('\n')
+	}
+
+	// 5b. Suppressed Findings & Expired Suppression Warnings
+	if len(report.SuppressedFindings) > 0 {
+		fmt.Fprintf(&b, "Suppressed Findings (%d):\n", len(report.SuppressedFindings))
+		for _, sf := range report.SuppressedFindings {
+			authorPart := ""
+			if sf.Author != "" {
+				authorPart = " by " + SanitizeTerminalText(sf.Author)
+			}
+			fmt.Fprintf(&b, "  - [%s] %s %s@%s (%s) — %s (expires %s%s)\n",
+				strings.ToUpper(string(sf.Finding.Severity.Normalized)),
+				SanitizeTerminalText(string(sf.Finding.Package.Ecosystem)),
+				SanitizeTerminalText(sf.Finding.Package.Name),
+				SanitizeTerminalText(sf.Finding.Package.ResolvedVersion),
+				SanitizeTerminalText(sf.Finding.Advisory.ID),
+				SanitizeTerminalText(sf.Reason),
+				SanitizeTerminalText(sf.Expires),
+				authorPart,
+			)
+		}
+		b.WriteByte('\n')
+	}
+	if len(report.ExpiredSuppressions) > 0 {
+		fmt.Fprintf(&b, "Expired Suppressions Warning (%d):\n", len(report.ExpiredSuppressions))
+		for _, exp := range report.ExpiredSuppressions {
+			fmt.Fprintf(&b, "  - [EXPIRED %s] %s: %s\n",
+				SanitizeTerminalText(exp.Expires),
+				SanitizeTerminalText(exp.ID),
+				SanitizeTerminalText(exp.Message),
+			)
 		}
 		b.WriteByte('\n')
 	}
@@ -277,6 +339,9 @@ func writePackageGroupTable(b *bytes.Buffer, groups []PackageGroup, useColor boo
 		if g.MaxEPSS != nil {
 			sevStr += fmt.Sprintf(" E:%.0f%%", *g.MaxEPSS*100)
 		}
+		if g.BaselineStatus != "" {
+			sevStr += " [" + strings.ToUpper(g.BaselineStatus) + "]"
+		}
 		pkgLabel := SanitizeTerminalText(g.Name)
 		if g.LocalAlias != "" {
 			pkgLabel = fmt.Sprintf("%s (alias:%s)", pkgLabel, SanitizeTerminalText(g.LocalAlias))
@@ -341,6 +406,12 @@ func writeFindingTable(b *bytes.Buffer, findings []model.Finding, opts RenderOpt
 				sevStr += fmt.Sprintf(" E:%.0f%%", *f.ThreatIntel.EPSSScore*100)
 			}
 		}
+		if f.BaselineStatus != "" {
+			sevStr += " [" + strings.ToUpper(f.BaselineStatus) + "]"
+		}
+		if f.NewlyKEV {
+			sevStr += " [NEW-KEV]"
+		}
 		pkgLabel := SanitizeTerminalText(f.Package.Name)
 		if f.Package.LocalAlias != "" {
 			pkgLabel = fmt.Sprintf("%s (alias: %s)", pkgLabel, SanitizeTerminalText(f.Package.LocalAlias))
@@ -383,6 +454,9 @@ func writeFindingTable(b *bytes.Buffer, findings []model.Finding, opts RenderOpt
 				fmt.Fprintf(b, "    Aliases:     %s\n", strings.Join(cleanAliases, ", "))
 			}
 			fmt.Fprintf(b, "    Locations:   %s\n", formatLocationsLine(f.Locations))
+			if len(f.DependencyPath) > 0 {
+				fmt.Fprintf(b, "    Introduced By: %s\n", strings.Join(sanitizeSlice(f.DependencyPath), " -> "))
+			}
 			if len(f.Limitations) > 0 {
 				fmt.Fprintf(b, "    Caveats:     %s\n", strings.Join(sanitizeSlice(f.Limitations), " "))
 			}
@@ -397,6 +471,9 @@ func writeFindingTable(b *bytes.Buffer, findings []model.Finding, opts RenderOpt
 			}
 			if len(metaParts) > 0 {
 				fmt.Fprintf(b, "    %s\n", strings.Join(metaParts, " "))
+			}
+			if len(f.DependencyPath) > 0 {
+				fmt.Fprintf(b, "    Introduced By: %s\n", strings.Join(sanitizeSlice(f.DependencyPath), " -> "))
 			}
 			if len(f.Locations) > 1 {
 				fmt.Fprintf(b, "    Locations (%d): %s\n", len(f.Locations), truncateText(formatLocationsLine(f.Locations), summaryMaxLen))

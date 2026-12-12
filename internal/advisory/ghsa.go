@@ -83,19 +83,19 @@ func (p *GHSAProvider) nowUTC() string {
 }
 
 type ghsaAdvisory struct {
-	GHSAID         string                 `json:"ghsa_id"`
-	CVEID          string                 `json:"cve_id"`
-	HTMLURL        string                 `json:"html_url"`
-	Summary        string                 `json:"summary"`
-	Description    string                 `json:"description"`
-	Severity       string                 `json:"severity"`
-	PublishedAt    string                 `json:"published_at"`
-	UpdatedAt      string                 `json:"updated_at"`
-	WithdrawnAt    *string                `json:"withdrawn_at"`
-	References     []string               `json:"references"`
-	CVSS           *ghsaCVSS              `json:"cvss"`
-	CVSSSeverities *ghsaCVSSSeverities    `json:"cvss_severities"`
-	Vulnerabilities []ghsaVulnerability   `json:"vulnerabilities"`
+	GHSAID          string              `json:"ghsa_id"`
+	CVEID           string              `json:"cve_id"`
+	HTMLURL         string              `json:"html_url"`
+	Summary         string              `json:"summary"`
+	Description     string              `json:"description"`
+	Severity        string              `json:"severity"`
+	PublishedAt     string              `json:"published_at"`
+	UpdatedAt       string              `json:"updated_at"`
+	WithdrawnAt     *string             `json:"withdrawn_at"`
+	References      []string            `json:"references"`
+	CVSS            *ghsaCVSS           `json:"cvss"`
+	CVSSSeverities  *ghsaCVSSSeverities `json:"cvss_severities"`
+	Vulnerabilities []ghsaVulnerability `json:"vulnerabilities"`
 }
 
 type ghsaCVSS struct {
@@ -175,11 +175,11 @@ func (p *GHSAProvider) QueryAdvisories(ctx context.Context, coords []model.Packa
 	}
 
 	var (
-		mu             sync.Mutex
-		wg             sync.WaitGroup
-		sem            = make(chan struct{}, conc)
-		succeededJobs  int
-		hadErrors      bool
+		mu            sync.Mutex
+		wg            sync.WaitGroup
+		sem           = make(chan struct{}, conc)
+		succeededJobs int
+		hadErrors     bool
 	)
 
 	nowStr := p.nowUTC()

@@ -15,6 +15,7 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
 
+	includeLicenses := report.Licenses != nil
 	header := []string{
 		"severity",
 		"cvss_score",
@@ -34,6 +35,9 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 		"epss_percentile",
 		"locations",
 		"summary",
+	}
+	if includeLicenses {
+		header = append(header, "license", "license_tier")
 	}
 	if err := w.Write(header); err != nil {
 		return nil, fmt.Errorf("write CSV header: %w", err)
@@ -87,6 +91,9 @@ func FormatCSV(report model.AssessmentReport) ([]byte, error) {
 			epssPctStr,
 			strings.Join(locs, "; "),
 			SanitizeTerminalText(f.Advisory.Summary),
+		}
+		if includeLicenses {
+			row = append(row, f.Package.License, f.Package.LicenseTier)
 		}
 		if err := w.Write(row); err != nil {
 			return nil, fmt.Errorf("write CSV row: %w", err)

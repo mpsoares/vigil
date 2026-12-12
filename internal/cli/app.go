@@ -28,7 +28,11 @@ Scope & Discovery Options:
   --exclude-package <ecosystem:pattern>  Repeatable package exclusion (e.g., npm:lodash, nuget:Foo.*)
   --exclude-advisory <id>                Repeatable advisory ID/alias exclusion (e.g., GHSA-..., CVE-...)
   --allow-restore                        Permit invoking 'dotnet restore' when project.assets.json is missing
+  --licenses                             Opt-in zero-network package license inventory extraction (npm lockfile + local NuGet .nuspec)
   --timeout <seconds>                    HTTP and subprocess timeout in seconds (default: 30)
+  --config <path>                        Path to vigil.yaml config file (auto-discovers vigil.yaml / .vigil.yaml in target)
+  --cache-dir <path>                     Local disk cache directory for advisories/threat intel (env: VIGIL_CACHE_DIR)
+  --cache-ttl <duration>                 Local cache entry TTL (default: 6h; e.g., 30m, 12h)
 
 Filtering Options (Report Triage):
   --severity <list>                      Comma-separated severities to include (critical,high,medium,low,unknown)
@@ -44,7 +48,7 @@ Filtering Options (Report Triage):
   --direct-only                          Include only direct dependencies
 
 Output & Presentation Options:
-  --format <table|json|markdown|action-md|html|sarif|csv>
+  --format <table|json|markdown|action-md|html|sarif|csv|cyclonedx-json>
                                          Output format written to stdout or --output (default: table)
                                          Use 'action-md' (ADO/GitHub checklist) or 'html' (email/ADO) for developer handoff
   --output <path>                        Write formatted output atomically to <path>
@@ -73,6 +77,9 @@ Policy & CI Gate Options:
   --fail-on-unassessed                   Fail policy if any discovered project is unassessed
   --min-coverage <percent>               Fail policy if assessed coverage % is below threshold (0-100)
   --filter-affects-policy                Evaluate --fail-on against filtered findings instead of all findings
+  --baseline <report.json>               Compare findings against a prior vigil JSON report (new / existing / resolved)
+  --fail-on-new-only                     Only fail policy on new findings or existing findings newly added to CISA KEV
+  --fail-on-license <tiers>              Fail policy on package license tiers (strong-copyleft,weak-copyleft,unknown,permissive)
 
 General:
   -h, --help                             Display usage information

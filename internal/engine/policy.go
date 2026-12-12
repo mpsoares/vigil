@@ -16,6 +16,7 @@ type PolicyOptions struct {
 	IgnoreDevInPolicy bool
 	FailOnUnassessed  bool
 	MinCoverage       float64 // 0..100; 0 disables coverage threshold
+	FailOnNewOnly     bool
 }
 
 // EvaluatePolicy evaluates findings against the basic V1 threshold flags.
@@ -58,6 +59,15 @@ func EvaluatePolicyWithOptions(assessmentStatus model.AssessmentStatus, findings
 	}
 
 	for _, f := range findings {
+		if opts.FailOnNewOnly && f.BaselineStatus == "existing" {
+			if f.NewlyKEV {
+				if opts.IgnoreDevInPolicy && f.DependencyContext.IsDev != nil && *f.DependencyContext.IsDev {
+					continue
+				}
+				return model.PolicyFail
+			}
+			continue
+		}
 		if opts.FailOnFixableOnly && !f.IsFixable {
 			continue
 		}

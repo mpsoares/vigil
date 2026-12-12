@@ -67,7 +67,7 @@ Key TUI controls inside the Results Explorer:
 - `f` / `u` / `p` / `d`: Toggle Fixable-Only, Unfixable-Only, Prod-Only (exclude dev), Direct-Only
 - `g` / `o`: Cycle Group By (`package` / `finding` / `project`) and Sort (`cvss` / `count` / `package`)
 - `/`: Live search across package names, versions, GHSA/CVE IDs, summaries, and paths
-- `Enter`: Inspect full CVSS vector, aliases, affected locations, and upgrade candidates
+- `Enter`: Inspect full CVSS vector, aliases, transitive `Introduced By` dependency chains, affected locations, and upgrade candidates
 - `v`: Switch between Findings and Coverage tabs (browse all assessed/unassessed projects)
 - `e`: Export the current filtered report to `json`, `markdown`, `sarif`, `csv`, or `table`
 - `c` / `r`: Edit scan configuration / re-run scan (`?` for full keybindings, `q` to quit)
@@ -115,7 +115,11 @@ Key TUI controls inside the Results Explorer:
 | `--exclude-package <ecosystem:pattern>` | _(none)_ | Repeatable package exclusion (omitted from OSV queries, retained in coverage summary) |
 | `--exclude-advisory <id>` | _(none)_ | Repeatable advisory ID/alias exclusion (`GHSA-...`, `CVE-...`) |
 | `--allow-restore` | `false` | Permit invoking `dotnet restore` when `project.assets.json` is missing |
+| `--licenses` | `false` | Opt-in zero-network package license inventory extraction (npm lockfile + local NuGet `.nuspec`) |
 | `--timeout <seconds>` | `30` | HTTP and subprocess timeout in seconds |
+| `--config <path>` | _(auto-discovers `vigil.yaml` / `.vigil.yaml`)_ | Repository configuration file for scan/policy defaults and expiring vulnerability suppressions (CLI flags always take precedence) |
+| `--cache-dir <path>` | _(disabled / `VIGIL_CACHE_DIR`)_ | Local disk cache directory for advisory and threat-intel responses (zero writes inside scanned repo) |
+| `--cache-ttl <duration>` | `6h` | TTL for cached advisory and threat-intel entries (e.g., `30m`, `6h`, `24h`) |
 
 #### Filtering (Report Triage)
 | Flag | Default | Description |
@@ -135,7 +139,7 @@ Key TUI controls inside the Results Explorer:
 #### Output & Presentation
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--format <table\|json\|markdown\|action-md\|html\|sarif\|csv>` | `table` | Output format (`action-md` = ADO/GitHub checklist, `html` = email/ADO HTML) |
+| `--format <table\|json\|markdown\|action-md\|html\|sarif\|csv\|cyclonedx-json>` | `table` | Output format (`action-md` = ADO/GitHub checklist, `html` = email/ADO HTML, `cyclonedx-json` = CycloneDX 1.5 SBOM) |
 | `--output <path>` | _(stdout)_ | Write formatted output atomically to `<path>` |
 | `--split-by <service\|package>` | _(none)_ | Generate one focused work-item file per service or package (requires `--output-dir`) |
 | `--output-dir <dir>` | _(none)_ | Output directory for `--split-by` work items + `index.md`/`index.html` digest |
@@ -160,6 +164,9 @@ Key TUI controls inside the Results Explorer:
 | `--fail-on-unassessed` | `false` | Fail policy if any discovered project is unassessed |
 | `--min-coverage <percent>` | `0` | Fail policy if assessed coverage % is below threshold (`0`–`100`) |
 | `--filter-affects-policy` | `false` | Evaluate `--fail-on` against filtered findings instead of all active findings |
+| `--baseline <report.json>` | _(none)_ | Compare findings against a previous `vigil` JSON report (`new`, `existing`, `resolved`) |
+| `--fail-on-new-only` | `false` | Only fail CI on `new` findings or `existing` findings newly added to CISA KEV (requires `--baseline`) |
+| `--fail-on-license <tiers>` | _(none)_ | Fail policy on package license tiers (`strong-copyleft`, `weak-copyleft`, `unknown`, `permissive`; auto-enables `--licenses`) |
 
 ### Exit Codes
 
