@@ -4,11 +4,13 @@
   "name": "vigil Dependency Security Scanner",
   "version": "2.0.2",
   "publisher": "mpsoares",
+  "icons": { "default": "icon.png" },
   "public": false,
   "categories": ["Azure Pipelines"],
   "targets": [{ "id": "Microsoft.VisualStudio.Services" }],
   "description": "Scan NuGet, npm, Yarn, pnpm, and container dependencies with OSV/GHSA, CISA KEV/EPSS, license gates, sticky PR comments, and SARIF upload.",
   "files": [
+    { "path": "icon.png" },
     { "path": "VigilScan" }
   ],
   "contributions": [

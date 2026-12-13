@@ -6,6 +6,7 @@ import (
 	"html"
 	"strings"
 
+	"github.com/mpsoares/vigil/internal/branding"
 	"github.com/mpsoares/vigil/internal/model"
 )
 
@@ -25,6 +26,7 @@ func RenderOrgDashboardHTML(rep OrgReport) []byte {
 
 	// Header
 	b.WriteString(`<div style="background:#0f172a;color:#f8fafc;padding:22px 28px;">`)
+	b.WriteString(branding.LogoHTML())
 	fmt.Fprintf(&b, `<h1 style="margin:0 0 6px 0;font-size:22px;font-weight:700;">vigil Organization Security Dashboard</h1>`)
 	fmt.Fprintf(&b, `<div style="font-size:13px;color:#cbd5e1;">Scope: <code style="background:#1e293b;padding:2px 6px;border-radius:4px;">%s</code> &nbsp;|&nbsp; Scanned (UTC): %s &nbsp;|&nbsp; Repositories: %d</div>`,
 		html.EscapeString(rep.Scope), html.EscapeString(rep.ScanTimestamp), rep.TotalRepos)

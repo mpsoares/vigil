@@ -63,13 +63,13 @@ func newTheme(noColor bool) theme {
 	}
 
 	return theme{
-		title:       lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39")),
+		title:       lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#24CBB6")),
 		subtitle:    lipgloss.NewStyle().Foreground(lipgloss.Color("245")),
-		box:         lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("63")).Padding(0, 1),
+		box:         lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("#24CBB6")).Padding(0, 1),
 		activeRow:   lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("237")).Foreground(lipgloss.Color("231")),
 		headerRow:   lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("111")),
 		dim:         lipgloss.NewStyle().Foreground(lipgloss.Color("244")),
-		accent:      lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("81")),
+		accent:      lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#24CBB6")),
 		warn:        lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214")),
 		ok:          lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42")),
 		err:         lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("196")),

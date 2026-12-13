@@ -67,6 +67,9 @@ jobs:
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
               go build -trimpath -ldflags="-s -w" -o "${stage}/${bin}" ./cmd/vigil
             cp LICENSE LICENSES.md README.md "${stage}/"
+            mkdir -p "${stage}/docs/assets"
+            cp docs/branding.md "${stage}/docs/"
+            cp -R docs/assets/branding "${stage}/docs/assets/"
 
             out_name="vigil_${VERSION}_${goos}_${goarch}.${archive}"
             if [ "$archive" = "zip" ]; then

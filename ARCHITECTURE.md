@@ -1,3 +1,5 @@
+<p><img src="docs/assets/branding/vigil-128.png" alt="Vigil logo" width="64" height="64"></p>
+
 # vigil Architecture (V1)
 
 ## Overview
@@ -9,6 +11,7 @@
 | Package | Responsibility |
 | --- | --- |
 | `cmd/vigil` | Minimal process entrypoint invoking `cli.App` with `os.Stdout`/`os.Stderr` |
+| `internal/branding` | Embedded official logo for self-contained HTML reports; see [visual identity](docs/branding.md) |
 | `internal/version` | Semantic tool version (`1.0.0`) and JSON report schema version (`1.0.0`) |
 | `internal/model` | Canonical domain structs (`AssessmentReport`, `Finding`, `CoverageSummary`, `Metrics`) and exit-code precedence (`ComputeExitCode`) |
 | `internal/glob` | Cross-platform path (`*`, `?`, `**`) and package wildcard matching |

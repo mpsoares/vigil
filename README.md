@@ -1,4 +1,6 @@
-# vigil
+<p align="center"><img src="docs/assets/branding/vigil-128.png" alt="Vigil logo" width="128" height="128"></p>
+
+# Vigil
 
 [![CI](https://github.com/mpsoares/vigil/actions/workflows/ci.yml/badge.svg)](https://github.com/mpsoares/vigil/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -36,6 +38,9 @@
 | **Containers (Debian & Alpine)** | Exported Docker/OCI image tarballs or extracted rootfs directories via `--image <path>` (reads `/var/lib/dpkg/status` for `Debian:<ver>` and `/lib/apk/db/installed` for `Alpine:v<major.minor>`) | — |
 
 ## Building
+
+The official [Vigil logo and icon assets](docs/branding.md) are shared by the app,
+reports, and documentation. Windows builds include the application icon automatically.
 
 Requires Go 1.25+ (see `go.mod`).
 

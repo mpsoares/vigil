@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>vigil — Dependency Vulnerability Assessment CLI &amp; Interactive TUI</title>
+<link rel="icon" type="image/png" sizes="32x32" href="assets/branding/vigil-32.png">
+<link rel="icon" type="image/x-icon" href="assets/branding/vigil.ico">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/branding/vigil-180.png">
 <meta name="description" content="Zero-mutation NuGet and npm dependency vulnerability assessment CLI & interactive TUI with OSV, GHSA, local feeds, CISA KEV, FIRST EPSS, and developer-ready work items.">
 <style>
   :root {
@@ -13,7 +16,7 @@
     --border: #24324d;
     --text: #e2e8f0;
     --muted: #94a3b8;
-    --accent: #38bdf8;
+    --accent: #24cbb6;
     --indigo: #6366f1;
     --green: #4ade80;
     --red: #f87171;
@@ -56,12 +59,11 @@
     font-weight: 800; font-size: 19px; letter-spacing: -0.02em; color: #fff;
   }
   .brand-mark {
-    width: 30px; height: 30px; border-radius: 8px;
-    background: linear-gradient(135deg, #38bdf8, #6366f1);
-    display: inline-flex; align-items: center; justify-content: center;
-    font-family: var(--mono); font-size: 15px; font-weight: 900; color: #fff;
-    box-shadow: 0 0 20px rgba(99,102,241,0.45);
+    width: 38px; height: 38px; padding: 3px; border-radius: 8px;
+    background: #fff; object-fit: contain; flex-shrink: 0;
   }
+  .hero-logo { display: block; width: 144px; height: 144px; margin: 0 auto 24px;
+    padding: 12px; background: #fff; border-radius: 24px; object-fit: contain; }
   .pill {
     font-family: var(--mono); font-size: 11px; padding: 2px 8px; border-radius: 999px;
     background: rgba(99,102,241,0.18); border: 1px solid rgba(99,102,241,0.4); color: #c7d2fe;
@@ -281,9 +283,9 @@
 <nav>
   <div class="container nav-inner">
     <div class="brand">
-      <span class="brand-mark">V</span>
-      <span>vigil</span>
-      <span class="pill">v2.0.0 · MIT</span>
+      <img class="brand-mark" src="assets/branding/vigil-128.png" alt="" width="38" height="38">
+      <span>Vigil</span>
+      <span class="pill">v2.0.2 · MIT</span>
     </div>
     <div class="nav-links">
       <a href="#demo">Live Demo</a>
@@ -303,6 +305,7 @@
 
   <!-- HERO -->
   <section class="hero">
+    <img class="hero-logo" src="assets/branding/vigil-256.png" alt="Vigil logo" width="144" height="144">
     <div class="hero-badge">Zero-Mutation Security Scanner · Windows &amp; Linux · Single Go Binary</div>
     <h1>Know what's vulnerable.<br>Know what to upgrade first.</h1>
     <p>

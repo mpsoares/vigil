@@ -6,6 +6,7 @@ import (
 	"html"
 	"strings"
 
+	"github.com/mpsoares/vigil/internal/branding"
 	"github.com/mpsoares/vigil/internal/model"
 )
 
@@ -27,6 +28,7 @@ func FormatHTML(report model.AssessmentReport) []byte {
 
 	// Header Banner
 	b.WriteString(`<div style="background:#0f172a;color:#f8fafc;padding:20px 24px;">`)
+	b.WriteString(branding.LogoHTML())
 	title := "vigil Security Remediation Plan"
 	if name := shortScopeTitle(report.Metadata.TargetPath); name != "" {
 		title += " — " + name
